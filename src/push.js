@@ -14,7 +14,7 @@ export async function getVapidKeys(db, env = process.env) {
 /** Default sender; tests pass their own. */
 export async function webPushSender(subscription, payload, vapid, env = process.env) {
   return webpush.sendNotification(subscription, payload, {
-    vapidDetails: { subject: env.VAPID_SUBJECT || 'mailto:plant-care@example.com', ...vapid },
+    vapidDetails: { subject: env.VAPID_SUBJECT || 'mailto:leaf-babies@example.com', ...vapid },
     TTL: 12 * 60 * 60,
   });
 }

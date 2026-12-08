@@ -52,7 +52,7 @@ test('Wikipedia adapter maps search and summary', async () => {
   assert.equal(care.fields.description, 'Lavandula is a genus of flowering plants.');
   assert.equal(care.sourceUrl, 'https://en.wikipedia.org/wiki/Lavandula');
   assert.equal(care.image.url, 'https://upload.wikimedia.org/o.jpg');
-  assert.match(fetchImpl.calls[0].opts.headers['User-Agent'], /PlantCareInventory/);
+  assert.match(fetchImpl.calls[0].opts.headers['User-Agent'], /TrackMyLeafBabies/);
 });
 
 test('iNaturalist adapter keeps plants only, maps family, skips unlicensed photos', async () => {

@@ -1,4 +1,4 @@
-// Plant Care – vanilla JS single-page UI. No build step.
+// Track My Leaf Babies – vanilla JS single-page UI. No build step.
 const view = document.getElementById('view');
 const modal = document.getElementById('modal');
 const modalBody = document.getElementById('modal-body');
@@ -119,7 +119,9 @@ function renderLogin() {
   setNavVisible(false);
   if (modal.open) modal.close();
   view.innerHTML = `<form class="card" id="login-form" style="max-width:420px;margin:3rem auto">
-    <h1>🌱 Welcome back</h1>
+    <img class="hero-art" src="/brand/leaf-babies.png" alt="Three smiling potted plants">
+    <h1 class="brand-title">Track My Leaf Babies</h1>
+    <p class="tagline">Little leaves. Big responsibilities.</p>
     <p class="muted">Enter your garden's password.</p>
     <label for="pw">Password</label>
     <input id="pw" name="password" type="password" autocomplete="current-password" required>
@@ -151,7 +153,7 @@ function renderSetup(problems) {
     APP_PASSWORD: 'Add an environment variable called <b>APP_PASSWORD</b> (Vercel project → Settings → Environment Variables), then redeploy.',
   };
   view.innerHTML = `<div class="card" style="max-width:640px;margin:2rem auto">
-    <h1>🌱 Almost there – setup needed</h1>
+    <h1>🪴 Almost there – setup needed</h1>
     <p>The app is online but a few things still need connecting in your Vercel project:</p>
     <ul>${problems.map((p) => `<li>${help[p] ?? `Connect <b>${esc(p)}</b> under your Vercel project → Storage, then redeploy.`}</li>`).join('')}</ul>
     <p class="small muted">Step-by-step instructions are in the README, under “Deploy to Vercel”.</p></div>`;
@@ -229,9 +231,11 @@ async function renderToday() {
     api('/tasks/agenda?days=7'), api('/plants'), api('/weather').catch((err) => ({ error: err.message })),
   ]);
   if (!plants.length) {
-    view.innerHTML = `<div class="card empty"><h1>Welcome to your garden 🌱</h1>
-      <p>Add your first plant to start scheduling watering and care.</p>
-      <a class="btn primary" href="#/plants/new">+ Add a plant</a></div>${weatherHtml(weather)}`;
+    view.innerHTML = `<div class="card empty welcome"><img class="hero-art" src="/brand/leaf-babies-standing.png" alt="Three happy potted plants">
+      <h1 class="brand-title">Welcome to Track My Leaf Babies</h1>
+      <p class="tagline">Little leaves. Big responsibilities.</p>
+      <p>Add your first leaf baby to start scheduling watering and care.</p>
+      <a class="btn accent" href="#/plants/new">+ Add a plant</a></div>${weatherHtml(weather)}`;
     return;
   }
   const section = (title, list, chip) => `<section class="card"><h2 class="section-title">${title} ${chip}</h2>
@@ -243,7 +247,7 @@ async function renderToday() {
     ${weatherHtml(weather)}
     ${thirsty.length >= 2 ? `<div class="row" style="margin-bottom:1rem"><button class="primary" id="water-all">💧 Water all (${thirsty.length})</button>
       <span class="small muted">Marks every watering due today as done</span></div>` : ''}
-    ${nothing ? '<div class="card empty">🎉 All caught up – nothing due today.</div>' : ''}
+    ${nothing ? '<div class="card empty">🎉 All your leaf babies are happy – nothing due today.</div>' : ''}
     ${agenda.overdue.length ? section('Overdue', agenda.overdue, `<span class="chip red">${agenda.overdue.length}</span>`) : ''}
     ${agenda.dueToday.length ? section('Due today', agenda.dueToday, `<span class="chip amber">${agenda.dueToday.length}</span>`) : ''}
     ${section('Next 7 days', agenda.upcoming, `<span class="chip">${agenda.upcoming.length}</span>`)}`;
@@ -289,7 +293,7 @@ function plantsHtml(plants, mode) {
 
 async function renderPlants() {
   let mode = savedView();
-  view.innerHTML = `<div class="row spread"><h1>My plants</h1><a class="btn primary" href="#/plants/new">+ Add plant</a></div>
+  view.innerHTML = `<div class="row spread"><h1>My plants</h1><a class="btn accent" href="#/plants/new">+ Add plant</a></div>
     <div class="row toolbar">
       <input id="search" type="search" placeholder="Search by name or location…" aria-label="Search plants">
       <div class="seg" role="radiogroup" aria-label="View">${PLANT_VIEWS.map(([k, icon, label]) => `<button type="button" role="radio" data-view="${k}" aria-checked="${k === mode}" title="${label}"><span aria-hidden="true">${icon}</span> ${label}</button>`).join('')}</div>
@@ -668,7 +672,7 @@ async function renderSettings() {
   const loc = me.location;
   const pushHtml = !pushSupported()
     ? (isIOS() && !isStandalone()
-      ? '<p class="warn">On iPhone and iPad, notifications only work once the app is on your Home Screen: tap <strong>Share</strong> → <strong>Add to Home Screen</strong>, open Plant Care from the new icon, then come back here. (Needs iOS 16.4 or later.)</p>'
+      ? '<p class="warn">On iPhone and iPad, notifications only work once the app is on your Home Screen: tap <strong>Share</strong> → <strong>Add to Home Screen</strong>, open Track My Leaf Babies from the new icon, then come back here. (Needs iOS 16.4 or later.)</p>'
       : '<p class="warn">This browser can\'t show notifications. Warnings will still appear on the Today page.</p>')
     : `<p>${sub ? '✅ Notifications are on for this device.' : 'Get a notification on this device when frost or extreme heat is forecast.'}</p>
        <div class="row">${sub ? '<button id="push-test">Send a test</button><button id="push-off">Turn off on this device</button>' : '<button class="primary" id="push-on">🔔 Turn on notifications</button>'}</div>

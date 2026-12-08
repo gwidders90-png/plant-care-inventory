@@ -16,7 +16,7 @@ setTimeout(check, 60_000).unref();
 setInterval(check, 3 * 60 * 60 * 1000).unref();
 
 app.listen(port, () => {
-  console.log(`🌱 Plant Care Inventory running at http://localhost:${port}`);
+  console.log(`🪴 Track My Leaf Babies running at http://localhost:${port}`);
   console.log(`   Database: ${dbConfig.hosted ? 'hosted (libSQL/Turso)' : dbConfig.url}`);
   console.log(`   Photos:   ${photoStore.kind === 'blob' ? 'Vercel Blob (private)' : 'local folder'}`);
   console.log(`   Password: ${process.env.APP_PASSWORD ? 'on' : 'off (set APP_PASSWORD to require one)'}`);

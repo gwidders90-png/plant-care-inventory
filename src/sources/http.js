@@ -1,7 +1,7 @@
 // Small fetch wrapper for external sources: timeout, identifying User-Agent, JSON parsing.
 // Only plant search terms are ever sent (constitution Principle IV).
 
-export const USER_AGENT = 'PlantCareInventory/1.0 (self-hosted personal garden app)';
+export const USER_AGENT = 'TrackMyLeafBabies/1.0 (self-hosted personal garden app)';
 
 export class SourceError extends Error {}
 

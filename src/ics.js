@@ -25,7 +25,7 @@ export function buildIcs(tasks, { host = 'localhost', now = new Date() } = {}) {
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//Plant Care Inventory//EN',
+    'PRODID:-//Track My Leaf Babies//EN',
     'CALSCALE:GREGORIAN',
     'X-WR-CALNAME:Plant care',
   ];

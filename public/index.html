@@ -3,23 +3,25 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#2f6b3f">
-  <title>Plant Care</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌱</text></svg>">
+  <meta name="theme-color" content="#23473A">
+  <title>Track My Leaf Babies</title>
+  <meta name="description" content="Little leaves. Big responsibilities.">
+  <link rel="icon" type="image/png" href="/favicon.png">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Plant Care">
+  <meta name="apple-mobile-web-app-title" content="Leaf Babies">
+  <link rel="preload" href="/fonts/fredoka-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <header class="topbar">
-    <a href="#/" class="brand">🌱 Plant Care</a>
+    <a href="#/" class="brand"><img src="/brand/logo.png" alt="" width="34" height="34"><span>Track My Leaf Babies</span></a>
     <nav class="nav">
-      <a href="#/" data-nav="today">Today</a>
-      <a href="#/plants" data-nav="plants">Plants</a>
-      <a href="#/settings" data-nav="settings">Settings</a>
+      <a href="#/" data-nav="today"><span class="nav-icon" aria-hidden="true">☀️</span>Today</a>
+      <a href="#/plants" data-nav="plants"><span class="nav-icon" aria-hidden="true">🪴</span>Plants</a>
+      <a href="#/settings" data-nav="settings"><span class="nav-icon" aria-hidden="true">⚙️</span>Settings</a>
     </nav>
   </header>
   <main id="view" class="container" aria-live="polite"></main>

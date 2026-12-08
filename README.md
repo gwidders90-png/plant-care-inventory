@@ -1,6 +1,13 @@
-# 🌱 Plant Care Inventory
+# 🪴 Track My Leaf Babies
+
+*Little leaves. Big responsibilities.*
 
 A simple, self-hosted plant inventory that tells you what your garden needs today.
+
+**Brand**: forest `#23473A`, sage `#91AD82`, mint `#CBEDC6`, cream `#FFF6E7`, terracotta `#D9795E`.
+Headings use Fredoka and body text uses Nunito (both SIL Open Font License, served from
+`public/fonts/`). The app icon and the "leaf babies" characters in `public/brand/` come from the
+brand style guide.
 
 - **Inventory**: add a plant with a location note ("Raised bed 2, south fence"), what it grows in
   (ground, pot, raised bed or indoors), when you planted it, and notes.
