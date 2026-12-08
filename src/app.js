@@ -1,8 +1,9 @@
-// createApp wires everything together. Tests pass their own db / resolveUser / fetch.
+// createApp wires everything together. Tests pass their own db / photoStore / resolveUser / fetch.
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveUser as defaultResolveUser } from './auth.js';
+import { createGate } from './gate.js';
 import { createSources } from './sources/index.js';
 import { meRouter } from './routes/me.js';
 import { plantsRouter } from './routes/plants.js';
@@ -12,19 +13,33 @@ import { sourcesRouter } from './routes/sources.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
-export function createApp({ db, uploadDir, resolveUser = defaultResolveUser, fetchImpl, env = process.env, now }) {
+export function createApp({
+  db, photoStore, resolveUser = defaultResolveUser, fetchImpl, env = process.env, now, setupProblems = [],
+}) {
   const app = express();
   const sources = createSources({ fetchImpl, env });
   const today = now ?? (() => new Date());
-  const deps = { db, uploadDir, sources, today };
+  const deps = { db, photoStore, sources, today, maxUploadBytes: env.VERCEL ? 4 * 1024 * 1024 : 10 * 1024 * 1024 };
+  const gate = createGate(env, { setupProblems });
 
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '200kb' }));
   app.use(express.static(PUBLIC_DIR));
 
-  // Identity: the only place req.user is set (constitution Principle II).
-  app.use('/api', (req, res, next) => {
-    const user = resolveUser(req, db);
+  // 1. Password gate (optional locally, required when hosted).
+  app.use('/api', gate.router);
+  app.use('/api', gate.guard);
+
+  // 2. Identity: the only place req.user is set (constitution Principle II).
+  app.use('/api', async (req, res, next) => {
+    try {
+      await db.ready;
+    } catch (err) {
+      console.error(err);
+      return res.status(503).json({ error: 'The database could not be reached. Check the database settings.' });
+    }
+    const user = await resolveUser(req, db);
     if (!user) return res.status(401).json({ error: 'Please sign in' });
     req.user = user;
     next();
@@ -41,7 +56,7 @@ export function createApp({ db, uploadDir, resolveUser = defaultResolveUser, fet
   app.use((err, req, res, next) => {
     let status = err.status ?? err.statusCode ?? 500;
     let message = err.expose || status < 500 ? err.message : 'Something went wrong';
-    if (err.code === 'LIMIT_FILE_SIZE') [status, message] = [400, 'Photo is too large (max 10 MB)'];
+    if (err.code === 'LIMIT_FILE_SIZE') [status, message] = [400, `Photo is too large (max ${Math.round(deps.maxUploadBytes / 1048576)} MB)`];
     if (err.type === 'entity.parse.failed') message = 'Invalid JSON';
     if (status >= 500) console.error(err);
     res.status(status).json({ error: message });

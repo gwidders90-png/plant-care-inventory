@@ -1,7 +1,4 @@
 import { Router } from 'express';
-import fs from 'node:fs';
-import path from 'node:path';
-import { tx } from '../db.js';
 import { badRequest, notFound } from '../http-errors.js';
 import { plantJson, photoJson, taskJson } from '../serialize.js';
 import { isISODate } from '../schedule.js';
@@ -39,19 +36,19 @@ function validatePlant(body, { partial }) {
   return out;
 }
 
-export function getOwnedPlant(db, userId, id) {
-  const p = db.prepare('SELECT * FROM plants WHERE id = ? AND user_id = ?').get(Number(id), userId);
+export async function getOwnedPlant(db, userId, id) {
+  const p = await db.get('SELECT * FROM plants WHERE id = ? AND user_id = ?', Number(id), userId);
   if (!p) throw notFound('Plant not found');
   return p;
 }
 
-export function plantsRouter({ db, uploadDir, sources }) {
+export function plantsRouter({ db, photoStore, sources }) {
   const r = Router();
 
-  r.get('/plants', (req, res) => {
+  r.get('/plants', async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const like = `%${q}%`;
-    const rows = db.prepare(`
+    const rows = await db.all(`
       SELECT p.*, ph.kind AS c_kind, ph.url AS c_url, ph.thumb_url AS c_thumb,
         (SELECT json_object('id', t.id, 'title', t.title, 'type', t.type, 'nextDue', t.next_due)
            FROM care_tasks t WHERE t.plant_id = p.id AND t.next_due IS NOT NULL
@@ -59,7 +56,7 @@ export function plantsRouter({ db, uploadDir, sources }) {
       FROM plants p
       LEFT JOIN photos ph ON ph.id = p.cover_photo_id AND ph.user_id = p.user_id
       WHERE p.user_id = ? AND (? = '' OR p.name LIKE ? OR p.nickname LIKE ? OR p.location LIKE ? OR p.scientific_name LIKE ?)
-      ORDER BY p.name COLLATE NOCASE`).all(req.user.id, q, like, like, like, like);
+      ORDER BY p.name COLLATE NOCASE`, req.user.id, q, like, like, like, like);
     res.json(rows.map((p) => ({
       id: p.id,
       name: p.name,
@@ -74,21 +71,23 @@ export function plantsRouter({ db, uploadDir, sources }) {
     })));
   });
 
-  r.post('/plants', (req, res) => {
+  r.post('/plants', async (req, res) => {
     const v = validatePlant(req.body, { partial: false });
     const cols = Object.keys(v);
-    const { lastInsertRowid } = db
-      .prepare(`INSERT INTO plants (user_id, ${cols.join(', ')}) VALUES (?, ${cols.map(() => '?').join(', ')})`)
-      .run(req.user.id, ...cols.map((c) => v[c]));
-    res.status(201).json(plantJson(getOwnedPlant(db, req.user.id, lastInsertRowid)));
+    const { lastInsertRowid } = await db.run(
+      `INSERT INTO plants (user_id, ${cols.join(', ')}) VALUES (?, ${cols.map(() => '?').join(', ')})`,
+      req.user.id, ...cols.map((c) => v[c]));
+    res.status(201).json(plantJson(await getOwnedPlant(db, req.user.id, lastInsertRowid)));
   });
 
-  r.get('/plants/:id', (req, res) => {
-    const p = getOwnedPlant(db, req.user.id, req.params.id);
-    const tasks = db.prepare('SELECT * FROM care_tasks WHERE plant_id = ? AND user_id = ? ORDER BY next_due IS NULL, next_due').all(p.id, req.user.id);
-    const photos = db.prepare('SELECT * FROM photos WHERE plant_id = ? AND user_id = ? ORDER BY COALESCE(taken_on, created_at) DESC, id DESC').all(p.id, req.user.id);
-    const log = db.prepare(`SELECT l.*, t.title FROM care_log l LEFT JOIN care_tasks t ON t.id = l.task_id
-      WHERE l.plant_id = ? AND l.user_id = ? ORDER BY l.on_date DESC, l.id DESC LIMIT 50`).all(p.id, req.user.id);
+  r.get('/plants/:id', async (req, res) => {
+    const p = await getOwnedPlant(db, req.user.id, req.params.id);
+    const [tasks, photos, log] = await Promise.all([
+      db.all('SELECT * FROM care_tasks WHERE plant_id = ? AND user_id = ? ORDER BY next_due IS NULL, next_due', p.id, req.user.id),
+      db.all('SELECT * FROM photos WHERE plant_id = ? AND user_id = ? ORDER BY COALESCE(taken_on, created_at) DESC, id DESC', p.id, req.user.id),
+      db.all(`SELECT l.*, t.title FROM care_log l LEFT JOIN care_tasks t ON t.id = l.task_id
+        WHERE l.plant_id = ? AND l.user_id = ? ORDER BY l.on_date DESC, l.id DESC LIMIT 50`, p.id, req.user.id),
+    ]);
     const cover = photos.find((ph) => ph.id === p.cover_photo_id);
     res.json(plantJson(p, {
       cover: photoJson(cover),
@@ -99,47 +98,49 @@ export function plantsRouter({ db, uploadDir, sources }) {
     }));
   });
 
-  r.patch('/plants/:id', (req, res) => {
-    const p = getOwnedPlant(db, req.user.id, req.params.id);
+  r.patch('/plants/:id', async (req, res) => {
+    const p = await getOwnedPlant(db, req.user.id, req.params.id);
     const v = validatePlant(req.body, { partial: true });
     const cols = Object.keys(v);
     if (cols.length) {
-      db.prepare(`UPDATE plants SET ${cols.map((c) => `${c} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = ? AND user_id = ?`)
-        .run(...cols.map((c) => v[c]), p.id, req.user.id);
+      await db.run(`UPDATE plants SET ${cols.map((c) => `${c} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = ? AND user_id = ?`,
+        ...cols.map((c) => v[c]), p.id, req.user.id);
     }
-    res.json(plantJson(getOwnedPlant(db, req.user.id, p.id)));
+    res.json(plantJson(await getOwnedPlant(db, req.user.id, p.id)));
   });
 
-  r.delete('/plants/:id', (req, res) => {
-    const p = getOwnedPlant(db, req.user.id, req.params.id);
-    const files = db.prepare("SELECT file_name FROM photos WHERE plant_id = ? AND user_id = ? AND kind = 'upload'").all(p.id, req.user.id);
-    db.prepare('DELETE FROM plants WHERE id = ? AND user_id = ?').run(p.id, req.user.id); // cascades tasks, log, photos
-    for (const f of files) fs.rm(path.join(uploadDir, path.basename(f.file_name)), { force: true }, () => {});
+  r.delete('/plants/:id', async (req, res) => {
+    const p = await getOwnedPlant(db, req.user.id, req.params.id);
+    const files = await db.all("SELECT file_name FROM photos WHERE plant_id = ? AND user_id = ? AND kind = 'upload'", p.id, req.user.id);
+    await db.batch([
+      ['DELETE FROM care_log WHERE plant_id = ? AND user_id = ?', p.id, req.user.id],
+      ['DELETE FROM care_tasks WHERE plant_id = ? AND user_id = ?', p.id, req.user.id],
+      ['DELETE FROM photos WHERE plant_id = ? AND user_id = ?', p.id, req.user.id],
+      ['DELETE FROM plants WHERE id = ? AND user_id = ?', p.id, req.user.id],
+    ]);
+    await Promise.all(files.map((f) => photoStore.remove(f.file_name).catch(() => {})));
     res.status(204).end();
   });
 
   // ── Care advice ────────────────────────────────────────────────────────────
-  r.patch('/plants/:id/care', (req, res) => {
-    const p = getOwnedPlant(db, req.user.id, req.params.id);
+  r.patch('/plants/:id/care', async (req, res) => {
+    const p = await getOwnedPlant(db, req.user.id, req.params.id);
     const fields = req.body?.fields;
     if (!fields || typeof fields !== 'object') throw badRequest('fields object is required');
     const care = applyEdits(parseCare(p.care), fields);
-    db.prepare("UPDATE plants SET care = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?").run(JSON.stringify(care), p.id, req.user.id);
+    await db.run("UPDATE plants SET care = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?", JSON.stringify(care), p.id, req.user.id);
     res.json(care);
   });
 
   r.post('/plants/:id/care/import', async (req, res) => {
-    const p = getOwnedPlant(db, req.user.id, req.params.id);
+    const p = await getOwnedPlant(db, req.user.id, req.params.id);
     const { source, id, overwrite = false } = req.body ?? {};
     if (typeof source !== 'string' || !source || id == null || id === '') throw badRequest('source and id are required');
     const imported = await sources.getCare(source, String(id));
-    const result = tx(db, () => {
-      const fresh = getOwnedPlant(db, req.user.id, p.id); // re-read in case of concurrent edits
-      const merged = mergeImport(parseCare(fresh.care), imported, { overwrite: Boolean(overwrite) });
-      db.prepare(`UPDATE plants SET care = ?, scientific_name = COALESCE(scientific_name, ?), updated_at = datetime('now')
-        WHERE id = ? AND user_id = ?`).run(JSON.stringify(merged.care), imported.scientificName || null, p.id, req.user.id);
-      return merged;
-    });
+    const fresh = await getOwnedPlant(db, req.user.id, p.id); // re-read: the lookup above may have taken a while
+    const result = mergeImport(parseCare(fresh.care), imported, { overwrite: Boolean(overwrite) });
+    await db.run(`UPDATE plants SET care = ?, scientific_name = COALESCE(scientific_name, ?), updated_at = datetime('now')
+      WHERE id = ? AND user_id = ?`, JSON.stringify(result.care), imported.scientificName || null, p.id, req.user.id);
     // Research R1: containers dry out faster → suggest watering twice as often for pots.
     const inPot = p.growing_in === 'pot';
     const suggestedTasks = (imported.suggestedTasks ?? []).map((t) => {

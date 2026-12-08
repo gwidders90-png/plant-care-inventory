@@ -14,11 +14,13 @@ A simple, self-hosted plant inventory that tells you what your garden needs toda
   watering suggestions are halved for plants in pots.
 - **Pictures**: pick freely licensed web images (credit and licence are saved and shown) or upload
   your own progress photos (it can use your phone camera) to build a timeline.
-- **Ready for a login**: every record belongs to a user. See [docs/adding-login.md](docs/adding-login.md).
+- **Password protected** when online, and **ready for a proper login**: every record belongs to a
+  user. See [docs/adding-login.md](docs/adding-login.md).
 
 ## Quick start
 
-Requires **Node.js 22.5 or newer**. No database server and no build step.
+Requires **Node.js 22 or newer**. No database server and no build step. Locally, everything is
+kept in the `data/` folder.
 
 ```bash
 npm install
@@ -28,7 +30,7 @@ npm start
 Open http://localhost:3000. On your phone, use `http://<your-computer's-IP>:3000` while on the same Wi-Fi.
 
 ```bash
-npm test     # 30 automated tests
+npm test     # 36 automated tests
 npm run dev  # restart automatically when files change
 ```
 
@@ -37,8 +39,39 @@ Settings go in a `.env` file (copy `.env.example`):
 | Variable | Default | What it does |
 |----------|---------|--------------|
 | `PORT` | `3000` | Web port |
-| `DATA_DIR` | `./data` | Where the database (`plants.db`) and uploaded photos are kept. **Back up this folder.** |
+| `DATA_DIR` | `./data` | Where the local database (`plants.db`) and uploaded photos are kept. **Back up this folder.** |
+| `APP_PASSWORD` | – | Password for the whole app. Optional locally, **required on Vercel**. Changing it signs every device out. |
 | `PERENUAL_API_KEY` | – | Optional. Turns on the Perenual care-data source. Free key at https://perenual.com/docs/api |
+| `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | – | Hosted database (Turso). Added for you by Vercel → Storage. |
+| `BLOB_READ_WRITE_TOKEN` | – | Private photo storage (Vercel Blob). Added for you by Vercel → Storage. |
+
+## Deploy to Vercel
+
+Same as the earlier projects: the GitHub repo is imported into Vercel once, and after that every push
+to `main` goes live automatically. Vercel doesn't keep files between requests, so the app uses a
+hosted database (**Turso**) and private photo storage (**Vercel Blob**), both added from the Vercel
+**Storage** tab. Their free plans are plenty for one garden.
+
+1. **Import the repo**: on vercel.com → *Add New… → Project* → import `plant-care-inventory` →
+   *Deploy*. Nothing needs changing; `vercel.json` already has the settings. The first visit will
+   show a "setup needed" page – that's expected.
+2. **Add the database**: Project → **Storage** → *Create Database* → **Turso Cloud** (Marketplace) →
+   free plan → create → **Connect** to this project (all environments). This adds
+   `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`.
+3. **Add photo storage**: Project → **Storage** → *Create* → **Blob** → create → **Connect** to this
+   project. This adds `BLOB_READ_WRITE_TOKEN`.
+4. **Set your password**: Project → **Settings → Environment Variables** → add `APP_PASSWORD` (pick a
+   long one; it's the only thing between the internet and your garden). Optionally add
+   `PERENUAL_API_KEY` too.
+5. **Redeploy**: Project → **Deployments** → ⋯ on the latest → *Redeploy* (new settings only apply
+   to new deployments).
+6. Open your `https://….vercel.app` link, enter the password, and add it to your phone's home screen.
+
+The tables are created automatically on first use. If the setup page still shows, it lists exactly
+which of the steps above is missing.
+
+Your own photos are stored with **private** access in Blob storage and are only shown to someone
+who has entered the password. Web images stay on their original websites.
 
 ## What care information is imported, and from where
 
@@ -74,15 +107,21 @@ src/
   server.js          entry point (reads .env)
   app.js             createApp(): wires routes, the identity seam and error handling
   auth.js            ← the ONE place that decides who the current user is
-  db.js              SQLite schema (built-in node:sqlite)
+  bootstrap.js       builds the app from environment variables (used by server.js and api/index.js)
+  db.js              database schema + small async wrapper (libSQL: local file or Turso)
+  gate.js            optional password (required when hosted)
+  photo-store.js     photos on local disk or private Vercel Blob
   schedule.js        dates, seasons, next due, agenda (pure functions)
   care-profile.js    care fields + merge rules (your edits win)
   ics.js             calendar export
   routes/            plants, tasks, photos, sources, me
   sources/           library, perenual, inaturalist, wikipedia, commons adapters
+api/index.js         Vercel serverless function (exports the app)
+vercel.json          Vercel settings: static public/, /api/* → the function
 public/              index.html, app.js, styles.css (plain JS UI)
 tests/               node:test unit + API + source-adapter tests
-specs/001-plant-care-inventory/   Spec Kit spec, plan, research, data model, API contract, tasks
+specs/001-plant-care-inventory/   Spec Kit: the app (spec, plan, research, data model, API, tasks)
+specs/002-vercel-hosting/         Spec Kit: hosting on Vercel with a password
 .specify/            Spec Kit templates, scripts and the project constitution
 ```
 

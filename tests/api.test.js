@@ -6,6 +6,7 @@ import path from 'node:path';
 import { openDb } from '../src/db.js';
 import { createApp } from '../src/app.js';
 import { createUser } from '../src/auth.js';
+import { localPhotoStore } from '../src/photo-store.js';
 
 const PNG_1PX = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
@@ -16,13 +17,14 @@ let server, base, db, uploadDir;
 let activeUserId = 1;
 
 before(async () => {
-  db = openDb(':memory:');
+  db = openDb({ url: ':memory:' });
+  await db.ready;
   uploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'plant-uploads-'));
   const app = createApp({
     db,
-    uploadDir,
+    photoStore: localPhotoStore(uploadDir),
     // Lets the isolation test switch users, just as a real login would.
-    resolveUser: (req, d) => d.prepare('SELECT * FROM users WHERE id = ?').get(activeUserId),
+    resolveUser: (req, d) => d.get('SELECT * FROM users WHERE id = ?', activeUserId),
     fetchImpl: async () => { throw new Error('offline in tests'); },
     env: {},
     now: () => new Date('2026-06-05T12:00:00'),
@@ -182,6 +184,23 @@ test('US4: upload my own photo, it becomes the cover and is served to its owner'
   assert.equal(file.headers.get('content-type'), 'image/png');
 });
 
+test('US1/US4: deleting a plant removes its tasks, log, photos and photo files', async () => {
+  const p = await addPlant();
+  const t = (await call('POST', `/plants/${p.id}/tasks`, { type: 'water', intervalDays: 3 })).data;
+  await call('POST', `/tasks/${t.id}/complete`, {});
+  const form = new FormData();
+  form.append('photo', new Blob([PNG_1PX], { type: 'image/png' }), 'x.png');
+  const up = (await call('POST', `/plants/${p.id}/photos`, form)).data;
+  const row = await db.get('SELECT file_name FROM photos WHERE id = ?', up.id);
+  assert.ok(fs.existsSync(path.join(uploadDir, row.file_name)));
+
+  assert.equal((await call('DELETE', `/plants/${p.id}`)).status, 204);
+  assert.ok(!fs.existsSync(path.join(uploadDir, row.file_name)));
+  for (const table of ['care_tasks', 'care_log', 'photos']) {
+    assert.equal((await db.get(`SELECT count(*) AS n FROM ${table} WHERE plant_id = ?`, p.id)).n, 0, table);
+  }
+});
+
 test('US4: non-images are rejected even if labelled as images', async () => {
   const p = await addPlant();
   const form = new FormData();
@@ -213,7 +232,7 @@ test('US4: web image saved with credit and licence, cover can be switched', asyn
 test('US5: a second user sees none of the first user\'s plants, tasks or photos', async () => {
   const mine = await addPlant({ name: 'Secret fig' });
   const task = (await call('POST', `/plants/${mine.id}/tasks`, { type: 'water', intervalDays: 2 })).data;
-  const other = createUser(db, { name: 'Sam', email: 'sam@example.org' });
+  const other = await createUser(db, { name: 'Sam', email: 'sam@example.org' });
   activeUserId = other.id;
   try {
     assert.equal((await call('GET', '/plants')).data.length, 0);

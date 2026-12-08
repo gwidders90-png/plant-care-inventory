@@ -1,9 +1,11 @@
 <!--
 Sync Impact Report
-- Version change: template → 1.0.0 (initial ratification)
-- Principles defined: I. Simplicity First; II. Auth-Ready by Design; III. Trustworthy, Attributed Care Data;
-  IV. Respect Media Licences & Privacy; V. Tested Core Logic
-- Added sections: Technology Constraints, Development Workflow
+- Version change: 1.0.0 → 1.1.0 (MINOR: hosting guidance materially expanded)
+- Modified sections: Technology Constraints (SQLite-compatible storage may be a local file or hosted
+  libSQL; photos may be stored on disk or in private Vercel Blob storage; Vercel hosting added)
+- Modified principles: IV. Respect Media Licences & Privacy (hosted deployments MUST be
+  password-protected; own photos stay private)
+- Added sections: none
 - Removed sections: none
 - Follow-up TODOs: none
 -->
@@ -53,7 +55,10 @@ Rationale: care advice that cannot be traced cannot be trusted or corrected.
 
 - Images taken from the web MUST come from sources that publish licence information, and the app MUST
   store and display the licence and attribution alongside the image.
-- The user's own photos stay on the user's own storage; no third-party upload.
+- The user's own photos stay on storage the user controls (local disk, or a private store in the
+  user's own hosting account); they MUST NOT be publicly reachable without signing in.
+- A deployment reachable from the internet MUST require a password (or a real login) before any
+  data can be read or changed.
 - Uploads MUST be validated (image types only, size limit).
 - The app MUST NOT send personal data to external services; outbound requests carry only plant
   search terms.
@@ -66,7 +71,10 @@ Rationale: care advice that cannot be traced cannot be trusted or corrected.
 
 ## Technology Constraints
 
-- Runtime: Node.js LTS (22+). Storage: a single local SQLite database file plus an uploads folder.
+- Runtime: Node.js LTS (22+). Storage: a SQLite-compatible database (a local file, or hosted libSQL
+  such as Turso) plus photo storage (a local folder, or private Vercel Blob storage).
+- Hosting: runs as a normal Node server, or on Vercel (static `public/` + one serverless function),
+  deployed automatically from the `main` branch on GitHub.
 - Web UI: plain HTML, CSS and JavaScript served as static files, responsive for phone use in the garden.
 - Configuration (API keys, ports, paths) via environment variables; secrets MUST NOT be committed.
 
@@ -84,4 +92,4 @@ redefined principles, MINOR for added principles or sections, PATCH for wording)
 include a Constitution Check against the principles above, and any deliberate violation MUST be
 justified in the plan's Complexity Tracking table.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-08 | **Last Amended**: 2026-12-08
+**Version**: 1.1.0 | **Ratified**: 2026-12-08 | **Last Amended**: 2026-12-08

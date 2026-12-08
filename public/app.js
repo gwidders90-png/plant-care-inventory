@@ -20,6 +20,8 @@ async function api(path, { method = 'GET', body, form } = {}) {
   });
   if (res.status === 204) return null;
   const data = res.headers.get('content-type')?.includes('json') ? await res.json() : null;
+  if (res.status === 401 && data?.needsPassword) { renderLogin(); throw new Error('Please enter the password'); }
+  if (res.status === 413) throw new Error('That photo is too large to upload. Try a smaller one.');
   if (!res.ok) throw new Error(data?.error || `Request failed (${res.status})`);
   return data;
 }
@@ -72,7 +74,11 @@ const routes = [
   [/^#\/settings$/, renderSettings, 'settings'],
 ];
 
+let session = { passwordRequired: false, signedIn: true, setupProblems: [] };
+let ready = false;
+
 async function router() {
+  if (!ready) return;
   const hash = location.hash || '#/';
   for (const [re, fn, nav] of routes) {
     const m = hash.match(re);
@@ -90,7 +96,71 @@ async function router() {
   view.innerHTML = '<div class="card empty">Page not found. <a href="#/">Go home</a></div>';
 }
 window.addEventListener('hashchange', router);
-router();
+
+const setNavVisible = (on) => { document.querySelector('.nav').hidden = !on; };
+
+async function boot() {
+  try {
+    session = await (await fetch('/api/session')).json();
+  } catch {
+    view.innerHTML = '<div class="card empty">😕 Can\'t reach the app right now. Check your connection and reload.</div>';
+    return;
+  }
+  if (session.setupProblems?.length) return renderSetup(session.setupProblems);
+  if (session.passwordRequired && !session.signedIn) return renderLogin();
+  ready = true;
+  setNavVisible(true);
+  router();
+}
+boot();
+
+function renderLogin() {
+  ready = false;
+  setNavVisible(false);
+  if (modal.open) modal.close();
+  view.innerHTML = `<form class="card" id="login-form" style="max-width:420px;margin:3rem auto">
+    <h1>🌱 Welcome back</h1>
+    <p class="muted">Enter your garden's password.</p>
+    <label for="pw">Password</label>
+    <input id="pw" name="password" type="password" autocomplete="current-password" required>
+    <p id="login-error" class="warn" hidden></p>
+    <div class="row" style="margin-top:1rem"><button class="primary" type="submit">Open my garden</button></div>
+  </form>`;
+  const form = view.querySelector('#login-form');
+  form.password.focus();
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector('button');
+    btn.disabled = true;
+    const res = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: form.password.value }) });
+    btn.disabled = false;
+    if (!res.ok) {
+      const err = form.querySelector('#login-error');
+      err.textContent = (await res.json().catch(() => null))?.error ?? 'Could not sign in';
+      err.hidden = false;
+      form.password.select();
+      return;
+    }
+    boot();
+  });
+}
+
+function renderSetup(problems) {
+  setNavVisible(false);
+  const help = {
+    APP_PASSWORD: 'Add an environment variable called <b>APP_PASSWORD</b> (Vercel project → Settings → Environment Variables), then redeploy.',
+  };
+  view.innerHTML = `<div class="card" style="max-width:640px;margin:2rem auto">
+    <h1>🌱 Almost there – setup needed</h1>
+    <p>The app is online but a few things still need connecting in your Vercel project:</p>
+    <ul>${problems.map((p) => `<li>${help[p] ?? `Connect <b>${esc(p)}</b> under your Vercel project → Storage, then redeploy.`}</li>`).join('')}</ul>
+    <p class="small muted">Step-by-step instructions are in the README, under “Deploy to Vercel”.</p></div>`;
+}
+
+async function signOut() {
+  await fetch('/api/logout', { method: 'POST' });
+  renderLogin();
+}
 
 // ── Today ────────────────────────────────────────────────────────────────────
 function taskRow(t, { showPlant = true } = {}) {
@@ -435,10 +505,28 @@ function openImageSearch(plant, onDone) {
 }
 
 // ── Upload own photo ─────────────────────────────────────────────────────────
+/** Shrink big photos (longest side 2048 px, JPEG) so they upload quickly and fit hosting limits. */
+async function shrinkImage(file, maxSide = 2048) {
+  if (!file || !file.type?.startsWith('image/') || file.type === 'image/gif') return file;
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+    if (scale === 1 && file.size < 2.5 * 1024 * 1024 && file.type !== 'image/heic') { bmp.close(); return file; }
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bmp.width * scale);
+    canvas.height = Math.round(bmp.height * scale);
+    canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    bmp.close();
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    return blob ? new File([blob], `${file.name.replace(/\.[^.]+$/, '') || 'photo'}.jpg`, { type: 'image/jpeg' }) : file;
+  } catch {
+    return file; // the browser can't read this format (e.g. HEIC on some browsers): send as-is
+  }
+}
 function openUpload(plant, onDone) {
   const body = openModal(`<form id="up-form">
     <div class="modal-head"><h2>Add a progress photo</h2><button type="button" class="link" data-close>Close</button></div>
-    <label for="up-file">Photo <span class="hint">JPEG, PNG, WebP, GIF or HEIC · max 10 MB</span></label>
+    <label for="up-file">Photo <span class="hint">JPEG, PNG, WebP, GIF or HEIC · large photos are shrunk automatically</span></label>
     <input id="up-file" name="photo" type="file" accept="image/*" capture="environment" required>
     <div class="grid-2">
       <div><label for="up-cap">Caption</label><input id="up-cap" name="caption" maxlength="500" placeholder="e.g. First flowers!"></div>
@@ -449,11 +537,13 @@ function openUpload(plant, onDone) {
   body.querySelector('#up-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
-    const file = fd.get('photo');
-    if (file?.size > 10 * 1024 * 1024) return toast('Photo is too large (max 10 MB)', true);
-    fd.set('setCover', e.target.setCover.checked ? 'true' : 'false');
     const btn = e.target.querySelector('button[type=submit]');
-    btn.disabled = true; btn.textContent = 'Uploading…';
+    btn.disabled = true; btn.textContent = 'Preparing…';
+    const file = await shrinkImage(fd.get('photo'));
+    if (file.size > 10 * 1024 * 1024) { btn.disabled = false; btn.textContent = 'Upload'; return toast('Photo is too large (max 10 MB)', true); }
+    fd.set('photo', file, file.name);
+    fd.set('setCover', e.target.setCover.checked ? 'true' : 'false');
+    btn.textContent = 'Uploading…';
     try { await api(`/plants/${plant.id}/photos`, { method: 'POST', form: fd }); modal.close(); toast('Photo added 📷'); onDone(); }
     catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = 'Upload'; }
   });
@@ -478,7 +568,10 @@ async function renderSettings() {
       <a class="btn primary" href="/api/calendar.ics" download>📅 Download calendar (.ics)</a></section>
     <section class="card"><h2>Care advice sources</h2>
       <ul>${sources.map((s) => `<li>${esc(s.name)} – ${s.enabled ? '<span class="chip">On</span>' : '<span class="chip grey">Off – add PERENUAL_API_KEY to .env</span>'} <span class="small muted">${esc(s.kinds.join(', '))}</span></li>`).join('')}</ul></section>
-    <section class="card"><h2>Account</h2><p class="small muted">Sign-in isn't switched on – this app runs as a single gardener. It's built so a login can be added later without losing any plants (see docs/adding-login.md).</p></section>`;
+    <section class="card"><h2>Account</h2>
+      ${session.passwordRequired ? '<p>Your garden is protected by a password.</p><button id="sign-out">Sign out on this device</button>' : ''}
+      <p class="small muted">There are no separate accounts yet – this app runs as a single gardener. It's built so a proper login can be added later without losing any plants (see docs/adding-login.md).</p></section>`;
+  view.querySelector('#sign-out')?.addEventListener('click', signOut);
   view.querySelector('#me-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     try { await api('/me', { method: 'PATCH', body: formData(e.target) }); toast('Settings saved'); } catch (err) { toast(err.message, true); }

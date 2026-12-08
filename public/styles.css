@@ -141,3 +141,5 @@ details > summary { cursor: pointer; font-weight: 600; margin: .3rem 0; }
   .task .actions { width: 100%; justify-content: flex-start; padding-left: 2.7rem; }
   .nav a { padding: .4rem .5rem; }
 }
+
+[hidden] { display: none !important; }

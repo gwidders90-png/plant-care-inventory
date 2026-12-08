@@ -1,14 +1,10 @@
 import { Router } from 'express';
 import multer from 'multer';
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import { badRequest, notFound } from '../http-errors.js';
 import { photoJson, plantJson } from '../serialize.js';
 import { getOwnedPlant } from './plants.js';
 import { isISODate, todayISO } from '../schedule.js';
 
-const MAX_BYTES = 10 * 1024 * 1024;
 const TYPES = {
   'image/jpeg': '.jpg',
   'image/png': '.png',
@@ -51,17 +47,17 @@ function httpUrl(v, name, { required = false } = {}) {
 const text = (v, max) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
 const truthy = (v) => v === true || v === 'true' || v === '1' || v === 'on';
 
-export function photosRouter({ db, uploadDir, today }) {
+export function photosRouter({ db, photoStore, today, maxUploadBytes }) {
   const r = Router();
-  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_BYTES, files: 1 } });
+  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: maxUploadBytes, files: 1 } });
 
-  const getPhoto = (userId, id) => {
-    const p = db.prepare('SELECT * FROM photos WHERE id = ? AND user_id = ?').get(Number(id), userId);
+  const getPhoto = async (userId, id) => {
+    const p = await db.get('SELECT * FROM photos WHERE id = ? AND user_id = ?', Number(id), userId);
     if (!p) throw notFound('Photo not found');
     return p;
   };
   const setCover = (userId, plantId, photoId) =>
-    db.prepare("UPDATE plants SET cover_photo_id = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?").run(photoId, plantId, userId);
+    db.run("UPDATE plants SET cover_photo_id = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?", photoId, plantId, userId);
   const takenOn = (v) => {
     if (v === undefined || v === null || v === '') return todayISO(today());
     if (!isISODate(v)) throw badRequest('takenOn must be a date (YYYY-MM-DD)');
@@ -69,71 +65,72 @@ export function photosRouter({ db, uploadDir, today }) {
   };
 
   // Own photo upload (multipart: photo, caption, takenOn, setCover)
-  r.post('/plants/:id/photos', upload.single('photo'), (req, res) => {
-    const plant = getOwnedPlant(db, req.user.id, req.params.id);
+  r.post('/plants/:id/photos', upload.single('photo'), async (req, res) => {
+    const plant = await getOwnedPlant(db, req.user.id, req.params.id);
     if (!req.file) throw badRequest('Choose a photo to upload');
     const mime = sniff(req.file.buffer);
     if (!mime) throw badRequest('That file is not a supported image (JPEG, PNG, WebP, GIF or HEIC)');
     const date = takenOn(req.body?.takenOn);
-    const fileName = `${crypto.randomUUID()}${TYPES[mime]}`;
-    fs.mkdirSync(uploadDir, { recursive: true });
-    fs.writeFileSync(path.join(uploadDir, fileName), req.file.buffer);
-    const { lastInsertRowid } = db.prepare(`INSERT INTO photos (user_id, plant_id, kind, file_name, mime_type, caption, taken_on)
-      VALUES (?, ?, 'upload', ?, ?, ?, ?)`).run(req.user.id, plant.id, fileName, mime, text(req.body?.caption, 500), date);
-    if (truthy(req.body?.setCover) || !plant.cover_photo_id) setCover(req.user.id, plant.id, lastInsertRowid);
-    res.status(201).json(photoJson(getPhoto(req.user.id, lastInsertRowid)));
+    const fileName = await photoStore.save(req.file.buffer, { ext: TYPES[mime], mime });
+    const { lastInsertRowid } = await db.run(`INSERT INTO photos (user_id, plant_id, kind, file_name, mime_type, caption, taken_on)
+      VALUES (?, ?, 'upload', ?, ?, ?, ?)`, req.user.id, plant.id, fileName, mime, text(req.body?.caption, 500), date);
+    if (truthy(req.body?.setCover) || !plant.cover_photo_id) await setCover(req.user.id, plant.id, lastInsertRowid);
+    res.status(201).json(photoJson(await getPhoto(req.user.id, lastInsertRowid)));
   });
 
   // Web image (from image search, or a pasted address)
-  r.post('/plants/:id/photos/web', (req, res) => {
-    const plant = getOwnedPlant(db, req.user.id, req.params.id);
+  r.post('/plants/:id/photos/web', async (req, res) => {
+    const plant = await getOwnedPlant(db, req.user.id, req.params.id);
     const b = req.body ?? {};
     const url = httpUrl(b.url, 'url', { required: true });
-    const { lastInsertRowid } = db.prepare(`INSERT INTO photos
+    const { lastInsertRowid } = await db.run(`INSERT INTO photos
       (user_id, plant_id, kind, url, thumb_url, caption, taken_on, credit, license, license_url, source_url)
-      VALUES (?, ?, 'web', ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      VALUES (?, ?, 'web', ?, ?, ?, ?, ?, ?, ?, ?)`,
       req.user.id, plant.id, url, httpUrl(b.thumbUrl, 'thumbUrl'), text(b.caption, 500), b.takenOn ? takenOn(b.takenOn) : null,
       text(b.credit, 300), text(b.license, 100), httpUrl(b.licenseUrl, 'licenseUrl'), httpUrl(b.sourceUrl, 'sourceUrl'),
     );
-    if (truthy(b.setCover) || !plant.cover_photo_id) setCover(req.user.id, plant.id, lastInsertRowid);
-    res.status(201).json(photoJson(getPhoto(req.user.id, lastInsertRowid)));
+    if (truthy(b.setCover) || !plant.cover_photo_id) await setCover(req.user.id, plant.id, lastInsertRowid);
+    res.status(201).json(photoJson(await getPhoto(req.user.id, lastInsertRowid)));
   });
 
-  r.patch('/photos/:id', (req, res) => {
-    const p = getPhoto(req.user.id, req.params.id);
+  r.patch('/photos/:id', async (req, res) => {
+    const p = await getPhoto(req.user.id, req.params.id);
     const b = req.body ?? {};
     const caption = b.caption !== undefined ? text(b.caption, 500) : p.caption;
     const date = b.takenOn !== undefined ? (b.takenOn ? takenOn(b.takenOn) : null) : p.taken_on;
     const credit = b.credit !== undefined ? text(b.credit, 300) : p.credit;
     const license = b.license !== undefined ? text(b.license, 100) : p.license;
-    db.prepare('UPDATE photos SET caption = ?, taken_on = ?, credit = ?, license = ? WHERE id = ? AND user_id = ?').run(caption, date, credit, license, p.id, req.user.id);
-    res.json(photoJson(getPhoto(req.user.id, p.id)));
+    await db.run('UPDATE photos SET caption = ?, taken_on = ?, credit = ?, license = ? WHERE id = ? AND user_id = ?', caption, date, credit, license, p.id, req.user.id);
+    res.json(photoJson(await getPhoto(req.user.id, p.id)));
   });
 
-  r.delete('/photos/:id', (req, res) => {
-    const p = getPhoto(req.user.id, req.params.id);
-    db.prepare('UPDATE plants SET cover_photo_id = NULL WHERE cover_photo_id = ? AND user_id = ?').run(p.id, req.user.id);
-    db.prepare('DELETE FROM photos WHERE id = ? AND user_id = ?').run(p.id, req.user.id);
-    if (p.kind === 'upload' && p.file_name) fs.rm(path.join(uploadDir, path.basename(p.file_name)), { force: true }, () => {});
+  r.delete('/photos/:id', async (req, res) => {
+    const p = await getPhoto(req.user.id, req.params.id);
+    await db.batch([
+      ['UPDATE plants SET cover_photo_id = NULL WHERE cover_photo_id = ? AND user_id = ?', p.id, req.user.id],
+      ['DELETE FROM photos WHERE id = ? AND user_id = ?', p.id, req.user.id],
+    ]);
+    if (p.kind === 'upload' && p.file_name) await photoStore.remove(p.file_name).catch(() => {});
     res.status(204).end();
   });
 
-  r.post('/photos/:id/cover', (req, res) => {
-    const p = getPhoto(req.user.id, req.params.id);
-    setCover(req.user.id, p.plant_id, p.id);
-    res.json(plantJson(getOwnedPlant(db, req.user.id, p.plant_id)));
+  r.post('/photos/:id/cover', async (req, res) => {
+    const p = await getPhoto(req.user.id, req.params.id);
+    await setCover(req.user.id, p.plant_id, p.id);
+    res.json(plantJson(await getOwnedPlant(db, req.user.id, p.plant_id)));
   });
 
   // Uploaded files are served through the API so only their owner can see them.
-  r.get('/photos/:id/file', (req, res) => {
-    const p = getPhoto(req.user.id, req.params.id);
+  r.get('/photos/:id/file', async (req, res) => {
+    const p = await getPhoto(req.user.id, req.params.id);
     if (p.kind !== 'upload') return res.redirect(p.url);
+    const stream = await photoStore.open(p.file_name);
+    if (!stream) return res.status(404).json({ error: 'Photo file missing' });
     res.set('X-Content-Type-Options', 'nosniff');
     res.set('Cache-Control', 'private, max-age=86400');
     res.type(p.mime_type || 'application/octet-stream');
-    res.sendFile(path.join(uploadDir, path.basename(p.file_name)), (err) => {
-      if (err && !res.headersSent) res.status(404).json({ error: 'Photo file missing' });
-    });
+    stream.on('error', () => res.destroy());
+    stream.pipe(res);
   });
 
   return r;

@@ -38,22 +38,22 @@ function validateTask(b, { partial }) {
 export function tasksRouter({ db, today }) {
   const r = Router();
   const todayStr = (req) => (isISODate(req.query?.today) ? req.query.today : todayISO(today()));
-  const getTask = (userId, id) => {
-    const t = db.prepare('SELECT t.*, p.name AS plant_name FROM care_tasks t JOIN plants p ON p.id = t.plant_id WHERE t.id = ? AND t.user_id = ?').get(Number(id), userId);
+  const getTask = async (userId, id) => {
+    const t = await db.get('SELECT t.*, p.name AS plant_name FROM care_tasks t JOIN plants p ON p.id = t.plant_id WHERE t.id = ? AND t.user_id = ?', Number(id), userId);
     if (!t) throw notFound('Task not found');
     return t;
   };
 
-  r.get('/tasks/agenda', (req, res) => {
+  r.get('/tasks/agenda', async (req, res) => {
     const days = Math.min(Math.max(Number(req.query.days) || 7, 1), 60);
-    const rows = db.prepare(`SELECT t.*, p.name AS plant_name FROM care_tasks t JOIN plants p ON p.id = t.plant_id
-      WHERE t.user_id = ? AND t.next_due IS NOT NULL`).all(req.user.id);
+    const rows = await db.all(`SELECT t.*, p.name AS plant_name FROM care_tasks t JOIN plants p ON p.id = t.plant_id
+      WHERE t.user_id = ? AND t.next_due IS NOT NULL`, req.user.id);
     const a = buildAgenda(rows, todayStr(req), days);
     res.json({ today: a.today, overdue: a.overdue.map(taskJson), dueToday: a.dueToday.map(taskJson), upcoming: a.upcoming.map(taskJson) });
   });
 
-  r.post('/plants/:id/tasks', (req, res) => {
-    const p = getOwnedPlant(db, req.user.id, req.params.id);
+  r.post('/plants/:id/tasks', async (req, res) => {
+    const p = await getOwnedPlant(db, req.user.id, req.params.id);
     const b = req.body ?? {};
     const v = validateTask(b, { partial: false });
     if (b.month !== undefined && b.month !== null && b.month !== '') {
@@ -64,49 +64,54 @@ export function tasksRouter({ db, today }) {
     v.title ??= TASK_TYPES[v.type];
     v.next_due ??= todayStr(req);
     const cols = Object.keys(v);
-    const { lastInsertRowid } = db
-      .prepare(`INSERT INTO care_tasks (user_id, plant_id, ${cols.join(', ')}) VALUES (?, ?, ${cols.map(() => '?').join(', ')})`)
-      .run(req.user.id, p.id, ...cols.map((c) => v[c]));
-    res.status(201).json(taskJson(getTask(req.user.id, lastInsertRowid)));
+    const { lastInsertRowid } = await db.run(
+      `INSERT INTO care_tasks (user_id, plant_id, ${cols.join(', ')}) VALUES (?, ?, ${cols.map(() => '?').join(', ')})`,
+      req.user.id, p.id, ...cols.map((c) => v[c]));
+    res.status(201).json(taskJson(await getTask(req.user.id, lastInsertRowid)));
   });
 
-  r.patch('/tasks/:id', (req, res) => {
-    const t = getTask(req.user.id, req.params.id);
+  r.patch('/tasks/:id', async (req, res) => {
+    const t = await getTask(req.user.id, req.params.id);
     const v = validateTask(req.body ?? {}, { partial: true });
     const cols = Object.keys(v);
-    if (cols.length) db.prepare(`UPDATE care_tasks SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ? AND user_id = ?`).run(...cols.map((c) => v[c]), t.id, req.user.id);
-    res.json(taskJson(getTask(req.user.id, t.id)));
+    if (cols.length) await db.run(`UPDATE care_tasks SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ? AND user_id = ?`, ...cols.map((c) => v[c]), t.id, req.user.id);
+    res.json(taskJson(await getTask(req.user.id, t.id)));
   });
 
-  r.delete('/tasks/:id', (req, res) => {
-    const t = getTask(req.user.id, req.params.id);
-    db.prepare('DELETE FROM care_tasks WHERE id = ? AND user_id = ?').run(t.id, req.user.id);
+  r.delete('/tasks/:id', async (req, res) => {
+    const t = await getTask(req.user.id, req.params.id);
+    await db.batch([
+      ['UPDATE care_log SET task_id = NULL WHERE task_id = ? AND user_id = ?', t.id, req.user.id],
+      ['DELETE FROM care_tasks WHERE id = ? AND user_id = ?', t.id, req.user.id],
+    ]);
     res.status(204).end();
   });
 
-  r.post('/tasks/:id/complete', (req, res) => {
-    const t = getTask(req.user.id, req.params.id);
+  r.post('/tasks/:id/complete', async (req, res) => {
+    const t = await getTask(req.user.id, req.params.id);
     const date = req.body?.date ?? todayStr(req);
     if (!isISODate(date)) throw badRequest('date must be YYYY-MM-DD');
     const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 1000) || null : null;
     const next = completeTask(t, date, req.user.hemisphere);
-    db.prepare('UPDATE care_tasks SET last_done = ?, next_due = ? WHERE id = ? AND user_id = ?').run(next.last_done, next.next_due, t.id, req.user.id);
-    db.prepare("INSERT INTO care_log (user_id, plant_id, task_id, action, on_date, note) VALUES (?, ?, ?, 'done', ?, ?)").run(req.user.id, t.plant_id, t.id, date, note);
-    res.json(taskJson(getTask(req.user.id, t.id)));
+    await db.batch([
+      ['UPDATE care_tasks SET last_done = ?, next_due = ? WHERE id = ? AND user_id = ?', next.last_done, next.next_due, t.id, req.user.id],
+      ["INSERT INTO care_log (user_id, plant_id, task_id, action, on_date, note) VALUES (?, ?, ?, 'done', ?, ?)", req.user.id, t.plant_id, t.id, date, note],
+    ]);
+    res.json(taskJson(await getTask(req.user.id, t.id)));
   });
 
-  r.post('/tasks/:id/snooze', (req, res) => {
-    const t = getTask(req.user.id, req.params.id);
+  r.post('/tasks/:id/snooze', async (req, res) => {
+    const t = await getTask(req.user.id, req.params.id);
     const days = Number(req.body?.days ?? 1);
     if (!Number.isInteger(days) || days < 1 || days > 365) throw badRequest('days must be 1–365');
     const { next_due } = snoozeTask(t, days, todayStr(req));
-    db.prepare('UPDATE care_tasks SET next_due = ? WHERE id = ? AND user_id = ?').run(next_due, t.id, req.user.id);
-    res.json(taskJson(getTask(req.user.id, t.id)));
+    await db.run('UPDATE care_tasks SET next_due = ? WHERE id = ? AND user_id = ?', next_due, t.id, req.user.id);
+    res.json(taskJson(await getTask(req.user.id, t.id)));
   });
 
-  r.get('/calendar.ics', (req, res) => {
-    const rows = db.prepare(`SELECT t.*, p.name AS plant_name, p.location AS plant_location FROM care_tasks t JOIN plants p ON p.id = t.plant_id
-      WHERE t.user_id = ? AND t.next_due IS NOT NULL ORDER BY t.next_due`).all(req.user.id);
+  r.get('/calendar.ics', async (req, res) => {
+    const rows = await db.all(`SELECT t.*, p.name AS plant_name, p.location AS plant_location FROM care_tasks t JOIN plants p ON p.id = t.plant_id
+      WHERE t.user_id = ? AND t.next_due IS NOT NULL ORDER BY t.next_due`, req.user.id);
     res.set('Content-Type', 'text/calendar; charset=utf-8');
     res.set('Content-Disposition', 'attachment; filename="plant-care.ics"');
     res.send(buildIcs(rows, { host: req.hostname || 'localhost' }));

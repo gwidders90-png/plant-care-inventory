@@ -19,6 +19,7 @@ single auth module, so login can be added later by changing one file.
 
 **Primary Dependencies**: `express` (HTTP routing/static files), `multer` (multipart photo uploads).
 Everything else is built in: `node:sqlite`, global `fetch`, `node:test`.
+(Storage later moved to `@libsql/client` so the app can also run on Vercel – see `specs/002-vercel-hosting/`.)
 
 **Storage**: One SQLite file (`data/plants.db`) + uploads folder (`data/uploads/`)
 
