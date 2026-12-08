@@ -104,7 +104,7 @@ remove plants. If the app suddenly looks empty after a deploy, it has been conne
 Settings → Environment Variables check that `TURSO_DATABASE_URL` still points at your original
 database (Vercel → Storage lists them). Point it back and redeploy, and your plants reappear.
 
-The tables are created automatically on first use. If the setup page still shows, it lists exactly
+If the setup page still shows, it lists exactly
 which of the steps above is missing.
 
 Your own photos are stored with **private** access in Blob storage and are only shown to someone
