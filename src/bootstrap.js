@@ -11,11 +11,11 @@ export async function buildApp(env = process.env) {
 
   // Vercel's disk is wiped between requests, so a hosted database and Blob storage are required there.
   if (onVercel && !dbConfig.hosted) setupProblems.push('database (connect Turso: TURSO_DATABASE_URL)');
-  if (onVercel && !blobConfigured(env)) setupProblems.push('photo storage (connect Vercel Blob: BLOB_READ_WRITE_TOKEN)');
+  if (onVercel && !blobConfigured(env)) setupProblems.push('photo storage (connect a Vercel Blob store)');
 
   const db = onVercel && !dbConfig.hosted ? openDb({ url: ':memory:' }) : openDb(dbConfig);
   const photoStore = blobConfigured(env)
-    ? await blobPhotoStore()
+    ? await blobPhotoStore(env)
     : localPhotoStore(path.join(path.resolve(env.DATA_DIR || './data'), 'uploads'));
 
   const app = createApp({ db, photoStore, env, setupProblems });

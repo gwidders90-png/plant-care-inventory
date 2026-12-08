@@ -88,3 +88,13 @@ test('changing the password signs everyone out', async () => {
     assert.equal((await b.call('GET', '/api/plants', { cookie })).status, 401);
   } finally { b.close(); }
 });
+
+test('Blob settings are found under default or custom-prefixed names', async () => {
+  const { blobSettings } = await import('../src/photo-store.js');
+  assert.equal(blobSettings({}), null);
+  assert.deepEqual(blobSettings({ BLOB_STORE_ID: 'store_abc' }), { storeId: 'store_abc' });
+  assert.deepEqual(blobSettings({ BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_x' }), { token: 'vercel_blob_rw_x' });
+  assert.deepEqual(blobSettings({ PHOTOS_STORE_ID: 'store_p' }), { storeId: 'store_p' });
+  assert.deepEqual(blobSettings({ PHOTOS_READ_WRITE_TOKEN: 'vercel_blob_rw_y', PHOTOS_STORE_ID: 'store_p' }), { token: 'vercel_blob_rw_y' });
+  assert.equal(blobSettings({ SHOP_STORE_ID: 'not-a-blob-store' }), null);
+});

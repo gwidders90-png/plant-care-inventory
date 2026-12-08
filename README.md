@@ -43,7 +43,7 @@ Settings go in a `.env` file (copy `.env.example`):
 | `APP_PASSWORD` | – | Password for the whole app. Optional locally, **required on Vercel**. Changing it signs every device out. |
 | `PERENUAL_API_KEY` | – | Optional. Turns on the Perenual care-data source. Free key at https://perenual.com/docs/api |
 | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | – | Hosted database (Turso). Added for you by Vercel → Storage. |
-| `BLOB_READ_WRITE_TOKEN` | – | Private photo storage (Vercel Blob). Added for you by Vercel → Storage. |
+| `BLOB_STORE_ID` or `BLOB_READ_WRITE_TOKEN` | – | Private photo storage (Vercel Blob). Added for you by Vercel → Storage → Connect. |
 
 ## Deploy to Vercel
 
@@ -58,8 +58,9 @@ hosted database (**Turso**) and private photo storage (**Vercel Blob**), both ad
 2. **Add the database**: Project → **Storage** → *Create Database* → **Turso Cloud** (Marketplace) →
    free plan → create → **Connect** to this project (all environments). This adds
    `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`.
-3. **Add photo storage**: Project → **Storage** → *Create* → **Blob** → create → **Connect** to this
-   project. This adds `BLOB_READ_WRITE_TOKEN`.
+3. **Add photo storage**: Project → **Storage** → *Create* → **Blob** → choose **Private** access →
+   create → **Connect** to this project with all environments ticked. This adds `BLOB_STORE_ID`
+   (and `BLOB_READ_WRITE_TOKEN` if you tick that option). Custom prefixes also work.
 4. **Set your password**: Project → **Settings → Environment Variables** → add `APP_PASSWORD` (pick a
    long one; it's the only thing between the internet and your garden). Optionally add
    `PERENUAL_API_KEY` too.
