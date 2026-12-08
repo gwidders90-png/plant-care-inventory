@@ -33,6 +33,9 @@ brand style guide.
   watering suggestions are halved for plants in pots.
 - **Pictures**: pick freely licensed web images (credit and licence are saved and shown) or upload
   your own progress photos (it can use your phone camera) to build a timeline.
+- **Backups**: Settings → *Your data & backups* shows which database the app is saved in and how many
+  plants it holds, lets you **download a backup** file and **restore** from one. App updates never
+  delete data (an automated test checks an older database keeps every plant after an update).
 - **Password protected** when online, and **ready for a proper login**: every record belongs to a
   user. See [docs/adding-login.md](docs/adding-login.md).
 
@@ -49,7 +52,7 @@ npm start
 Open http://localhost:3000. On your phone, use `http://<your-computer's-IP>:3000` while on the same Wi-Fi.
 
 ```bash
-npm test     # 51 automated tests
+npm test     # 53 automated tests
 npm run dev  # restart automatically when files change
 ```
 
@@ -94,6 +97,12 @@ hosted database (**Turso**) and private photo storage (**Vercel Blob**), both ad
 5. **Redeploy**: Project → **Deployments** → ⋯ on the latest → *Redeploy* (new settings only apply
    to new deployments).
 6. Open your `https://….vercel.app` link, enter the password, and add it to your phone's home screen.
+
+The tables are created automatically on first use, and updates only ever *add* columns – they never
+remove plants. If the app suddenly looks empty after a deploy, it has been connected to a different
+(new, empty) database: check *Settings → Your data & backups → Saved in*, and in Vercel → Project →
+Settings → Environment Variables check that `TURSO_DATABASE_URL` still points at your original
+database (Vercel → Storage lists them). Point it back and redeploy, and your plants reappear.
 
 The tables are created automatically on first use. If the setup page still shows, it lists exactly
 which of the steps above is missing.

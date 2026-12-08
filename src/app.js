@@ -12,24 +12,27 @@ import { photosRouter } from './routes/photos.js';
 import { sourcesRouter } from './routes/sources.js';
 import { weatherRouter } from './routes/weather.js';
 import { pushRouter } from './routes/push.js';
+import { backupRouter } from './routes/backup.js';
 import { makeFetchJson } from './sources/http.js';
 import { runDailyCheck } from './daily-check.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
 export function createApp({
-  db, photoStore, resolveUser = defaultResolveUser, fetchImpl, env = process.env, now, setupProblems = [], pushSender,
+  db, photoStore, resolveUser = defaultResolveUser, fetchImpl, env = process.env, now, setupProblems = [], pushSender, dbLabel,
 }) {
   const app = express();
   const sources = createSources({ fetchImpl, env });
   const today = now ?? (() => new Date());
   const fetchJson = makeFetchJson(fetchImpl);
-  const deps = { db, photoStore, sources, today, fetchJson, pushSender, env, maxUploadBytes: env.VERCEL ? 4 * 1024 * 1024 : 10 * 1024 * 1024 };
+  const deps = { db, photoStore, sources, today, fetchJson, pushSender, env, dbLabel, maxUploadBytes: env.VERCEL ? 4 * 1024 * 1024 : 10 * 1024 * 1024 };
   const gate = createGate(env, { setupProblems });
 
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '200kb' }));
+  const smallJson = express.json({ limit: '200kb' });
+  const backupJson = express.json({ limit: '4mb' }); // restoring a backup file
+  app.use((req, res, next) => (req.path === '/api/backup/restore' ? backupJson : smallJson)(req, res, next));
   app.use(express.static(PUBLIC_DIR));
 
   // 0. Daily check, called by Vercel Cron (before the password gate; protected by CRON_SECRET when set).
@@ -68,6 +71,7 @@ export function createApp({
   app.use('/api', sourcesRouter(deps));
   app.use('/api', weatherRouter(deps));
   app.use('/api', pushRouter(deps));
+  app.use('/api', backupRouter(deps));
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
   // eslint-disable-next-line no-unused-vars

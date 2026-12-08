@@ -668,7 +668,7 @@ async function disableNotifications() {
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 async function renderSettings() {
-  const [me, sources, sub] = await Promise.all([api('/me'), api('/sources'), currentSubscription().catch(() => null)]);
+  const [me, sources, sub, info] = await Promise.all([api('/me'), api('/sources'), currentSubscription().catch(() => null), api('/backup/info').catch(() => null)]);
   const loc = me.location;
   const pushHtml = !pushSupported()
     ? (isIOS() && !isStandalone()
@@ -730,6 +730,15 @@ async function renderSettings() {
       <a class="btn primary" href="/api/calendar.ics" download>📅 Download calendar (.ics)</a></section>
     <section class="card"><h2>Care advice sources</h2>
       <ul>${sources.map((s) => `<li>${esc(s.name)} – ${s.enabled ? '<span class="chip">On</span>' : '<span class="chip grey">Off – add PERENUAL_API_KEY to .env</span>'} <span class="small muted">${esc(s.kinds.join(', '))}</span></li>`).join('')}</ul></section>
+    <section class="card" id="data-card"><h2>💾 Your data &amp; backups</h2>
+      ${info ? `<p>Saved in: <strong>${esc(info.database)}</strong><br><span class="small muted">${info.plants} plant${info.plants === 1 ? '' : 's'} · ${info.tasks} care task${info.tasks === 1 ? '' : 's'} · ${info.photos} photo${info.photos === 1 ? '' : 's'}</span></p>` : ''}
+      <p class="small muted">App updates never delete your plants. If this ever shows a different database or no plants, your plants are still in the old database – the app has been connected to a new one (Vercel → Storage).</p>
+      <div class="row">
+        <a class="btn primary" href="/api/backup" download>⬇️ Download backup</a>
+        <label class="btn" style="margin:0;font-weight:700">⬆️ Restore from backup<input type="file" id="restore-file" accept="application/json,.json" hidden></label>
+      </div>
+      <p class="small muted">The backup has your plants, care advice, tasks, history, settings and photo details. Your own photo files stay in photo storage and reappear after a restore into this app.</p>
+    </section>
     <section class="card"><h2>Account</h2>
       ${session.passwordRequired ? '<p>Your garden is protected by a password.</p><button id="sign-out">Sign out on this device</button>' : ''}
       <p class="small muted">There are no separate accounts yet – this app runs as a single gardener. It's built so a proper login can be added later without losing any plants (see docs/adding-login.md).</p></section>`;
@@ -745,6 +754,19 @@ async function renderSettings() {
   const setLocation = async (location) => { if (await save({ location }, 'Location saved')) renderSettings(); };
 
   $('#sign-out')?.addEventListener('click', signOut);
+  $('#restore-file').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const backup = JSON.parse(await file.text());
+      const n = Array.isArray(backup.plants) ? backup.plants.length : 0;
+      if (!confirm(`Restore ${n} plant${n === 1 ? '' : 's'} from this backup (${backup.exportedAt?.slice(0, 10) ?? 'unknown date'})?\n\nThis replaces the plants currently in the app.`)) return;
+      const r = await api('/backup/restore', { method: 'POST', body: { backup, confirm: true } });
+      toast(`Restored ${r.plants} plant${r.plants === 1 ? '' : 's'} 🪴`);
+      renderSettings();
+    } catch (err) { toast(err instanceof SyntaxError ? 'That file is not a backup' : err.message, true); }
+  });
   $('#me-form').addEventListener('submit', (e) => { e.preventDefault(); save(formData(e.target), 'Settings saved'); });
   $('#water-form').addEventListener('submit', (e) => {
     e.preventDefault();

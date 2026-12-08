@@ -18,6 +18,11 @@ export async function buildApp(env = process.env) {
     ? await blobPhotoStore(env)
     : localPhotoStore(path.join(path.resolve(env.DATA_DIR || './data'), 'uploads'));
 
-  const app = createApp({ db, photoStore, env, setupProblems });
+  // Shown in Settings so a switch to a different (empty) database is easy to spot. Host name only, never the token.
+  let dbLabel = 'local file';
+  if (dbConfig.hosted) {
+    try { dbLabel = new URL(dbConfig.url).hostname; } catch { dbLabel = 'hosted database'; }
+  }
+  const app = createApp({ db, photoStore, env, setupProblems, dbLabel });
   return { app, db, dbConfig, photoStore };
 }
