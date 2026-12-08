@@ -82,7 +82,53 @@ CREATE TABLE IF NOT EXISTS photos (
   created_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_photos_plant ON photos(plant_id);
+
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id          INTEGER PRIMARY KEY,
+  user_id     INTEGER NOT NULL REFERENCES users(id),
+  endpoint    TEXT NOT NULL UNIQUE,
+  p256dh      TEXT NOT NULL,
+  auth        TEXT NOT NULL,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS alerts_sent (
+  user_id     INTEGER NOT NULL REFERENCES users(id),
+  alert_key   TEXT NOT NULL,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (user_id, alert_key)
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key    TEXT PRIMARY KEY,
+  value  TEXT NOT NULL
+);
 `;
+
+// Columns added after the first release. Added one by one if missing, so older databases upgrade.
+const USER_COLUMNS = [
+  ['align_watering', 'INTEGER NOT NULL DEFAULT 0'],
+  ['watering_anchor', 'TEXT'],
+  ['location_name', 'TEXT'],
+  ['latitude', 'REAL'],
+  ['longitude', 'REAL'],
+  ['timezone', 'TEXT'],
+  ['frost_threshold', 'REAL NOT NULL DEFAULT 2'],
+  ['heat_threshold', 'REAL NOT NULL DEFAULT 35'],
+  ['daily_summary', 'INTEGER NOT NULL DEFAULT 1'],
+];
+
+async function migrate(client) {
+  const existing = new Set((await client.execute('PRAGMA table_info(users)')).rows.map((r) => r.name ?? r[1]));
+  for (const [name, type] of USER_COLUMNS) {
+    if (existing.has(name)) continue;
+    try {
+      await client.execute(`ALTER TABLE users ADD COLUMN ${name} ${type}`);
+    } catch (err) {
+      if (!/duplicate column/i.test(String(err?.message))) throw err; // another instance added it first
+    }
+  }
+}
 
 /** Work out which database to use from the environment. */
 export function dbConfigFromEnv(env = process.env) {
@@ -123,6 +169,7 @@ export function openDb({ url = ':memory:', authToken } = {}) {
   };
   db.ready = (async () => {
     await client.executeMultiple(SCHEMA);
+    await migrate(client);
     await client.execute({ sql: "INSERT OR IGNORE INTO users (id, name) VALUES (?, 'Gardener')", args: [DEFAULT_USER_ID] });
   })();
   // Avoid an unhandled rejection before anyone awaits ready; callers still see the error.

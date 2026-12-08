@@ -8,6 +8,18 @@ A simple, self-hosted plant inventory that tells you what your garden needs toda
   anything else, with repeat intervals. Watering can have a separate winter interval, and you can
   set your hemisphere. The **Today** screen shows what's overdue, what's due today and what's coming
   in the next 7 days. Tick a task off and its next date moves on. You can also snooze tasks.
+- **Plant views**: show your plants as a **List**, **Small** pictures (4 across on a phone, picture
+  only), **Medium** (2 across with the name) or **Large** cards. The app remembers your choice.
+- **Lined-up watering days** (Settings → Watering days): plants on the same schedule fall due on the
+  same days, so all your every-3-days plants are watered together, and 6-day plants land on every
+  other one of those days. **Water all** on the Today screen ticks off every watering due at once.
+- **Weather warnings**: set your town (or use your phone's location) to see a 7-day forecast on
+  Today, with **frost** and **extreme heat** warnings listing the outdoor plants at risk (frost-tender
+  ones first, based on their care advice) and what to do. Indoor plants are left out. You choose the
+  temperatures that trigger a warning (defaults: 2°C and 35°C).
+- **Notifications**: turn them on in Settings to get each warning on your phone (and, if you like, a
+  morning list of care due). On iPhone/iPad, first add the app to your Home Screen (Share → Add to
+  Home Screen, iOS 16.4+), open it from there, then turn notifications on.
 - **Calendar reminders**: download your tasks as a `.ics` file for Google, Apple or Outlook calendar.
 - **Import care advice** from reputable sources. Every field shows where it came from, you can edit
   anything, and your edits are kept when you import again. Imports also suggest care tasks, and
@@ -30,7 +42,7 @@ npm start
 Open http://localhost:3000. On your phone, use `http://<your-computer's-IP>:3000` while on the same Wi-Fi.
 
 ```bash
-npm test     # 36 automated tests
+npm test     # 51 automated tests
 npm run dev  # restart automatically when files change
 ```
 
@@ -44,6 +56,13 @@ Settings go in a `.env` file (copy `.env.example`):
 | `PERENUAL_API_KEY` | – | Optional. Turns on the Perenual care-data source. Free key at https://perenual.com/docs/api |
 | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | – | Hosted database (Turso). Added for you by Vercel → Storage. |
 | `BLOB_STORE_ID` or `BLOB_READ_WRITE_TOKEN` | – | Private photo storage (Vercel Blob). Added for you by Vercel → Storage → Connect. |
+| `CRON_SECRET` | – | Recommended on Vercel. Any long random text; stops anyone else running the daily weather check. |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | generated | Optional notification keys. If unset, a pair is created once and kept in the database. |
+
+Weather comes from [Open-Meteo](https://open-meteo.com/) (free for non-commercial use, no key, data
+CC BY 4.0 – credited in the app). Only your location rounded to about 1 km is sent. When you run the
+app yourself it checks for warnings every 3 hours; on Vercel a daily job runs at 06:00 UTC
+(`vercel.json` → `crons`). Each warning is only sent once.
 
 ## Deploy to Vercel
 
@@ -63,7 +82,8 @@ hosted database (**Turso**) and private photo storage (**Vercel Blob**), both ad
    (and `BLOB_READ_WRITE_TOKEN` if you tick that option). Custom prefixes also work.
 4. **Set your password**: Project → **Settings → Environment Variables** → add `APP_PASSWORD` (pick a
    long one; it's the only thing between the internet and your garden). Optionally add
-   `PERENUAL_API_KEY` too.
+   `PERENUAL_API_KEY` too, and `CRON_SECRET` (any long random text) to protect the daily weather
+   check.
 5. **Redeploy**: Project → **Deployments** → ⋯ on the latest → *Redeploy* (new settings only apply
    to new deployments).
 6. Open your `https://….vercel.app` link, enter the password, and add it to your phone's home screen.
@@ -115,14 +135,19 @@ src/
   schedule.js        dates, seasons, next due, agenda (pure functions)
   care-profile.js    care fields + merge rules (your edits win)
   ics.js             calendar export
-  routes/            plants, tasks, photos, sources, me
+  local-date.js      the gardener's date (the browser sends it; servers run in UTC)
+  weather.js         Open-Meteo forecast + place search, frost/heat warnings
+  push.js            Web Push notifications
+  daily-check.js     daily warnings + care summary (Vercel Cron / local timer)
+  routes/            plants, tasks, photos, sources, me, weather, push
   sources/           library, perenual, inaturalist, wikipedia, commons adapters
 api/index.js         Vercel serverless function (exports the app)
 vercel.json          Vercel settings: static public/, /api/* → the function
-public/              index.html, app.js, styles.css (plain JS UI)
+public/              index.html, app.js, styles.css (plain JS UI), sw.js + manifest (notifications, Home Screen)
 tests/               node:test unit + API + source-adapter tests
 specs/001-plant-care-inventory/   Spec Kit: the app (spec, plan, research, data model, API, tasks)
 specs/002-vercel-hosting/         Spec Kit: hosting on Vercel with a password
+specs/003-views-watering-weather/ Spec Kit: plant views, lined-up watering, weather warnings
 .specify/            Spec Kit templates, scripts and the project constitution
 ```
 

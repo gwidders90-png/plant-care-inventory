@@ -1,10 +1,9 @@
 <!--
 Sync Impact Report
-- Version change: 1.0.0 → 1.1.0 (MINOR: hosting guidance materially expanded)
-- Modified sections: Technology Constraints (SQLite-compatible storage may be a local file or hosted
-  libSQL; photos may be stored on disk or in private Vercel Blob storage; Vercel hosting added)
-- Modified principles: IV. Respect Media Licences & Privacy (hosted deployments MUST be
-  password-protected; own photos stay private)
+- Version change: 1.1.0 → 1.2.0 (MINOR: privacy guidance expanded for weather and notifications)
+- Modified principles: IV. Respect Media Licences & Privacy (a garden location, rounded to about
+  1 km, may be sent to the weather service once the user sets it; notifications go through the
+  browser's push service with encrypted content)
 - Added sections: none
 - Removed sections: none
 - Follow-up TODOs: none
@@ -60,8 +59,10 @@ Rationale: care advice that cannot be traced cannot be trusted or corrected.
 - A deployment reachable from the internet MUST require a password (or a real login) before any
   data can be read or changed.
 - Uploads MUST be validated (image types only, size limit).
-- The app MUST NOT send personal data to external services; outbound requests carry only plant
-  search terms.
+- The app MUST NOT send personal data to external services. Outbound requests carry only plant
+  search terms, except: (a) once the user sets a garden location, its coordinates rounded to two
+  decimal places (about 1 km) go to the weather service; (b) notifications go through the user's
+  browser push service, encrypted end to end. Weather data MUST be credited to its source.
 
 ### V. Tested Core Logic
 
@@ -92,4 +93,4 @@ redefined principles, MINOR for added principles or sections, PATCH for wording)
 include a Constitution Check against the principles above, and any deliberate violation MUST be
 justified in the plan's Complexity Tracking table.
 
-**Version**: 1.1.0 | **Ratified**: 2026-12-08 | **Last Amended**: 2026-12-08
+**Version**: 1.2.0 | **Ratified**: 2026-12-08 | **Last Amended**: 2026-12-08

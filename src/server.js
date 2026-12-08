@@ -1,10 +1,19 @@
 import fs from 'node:fs';
 import { buildApp } from './bootstrap.js';
+import { runDailyCheck } from './daily-check.js';
+import { makeFetchJson } from './sources/http.js';
 
 if (fs.existsSync('.env')) process.loadEnvFile('.env');
 
 const port = Number(process.env.PORT) || 3000;
-const { app, dbConfig, photoStore } = await buildApp(process.env);
+const { app, db, dbConfig, photoStore } = await buildApp(process.env);
+
+// When running on your own computer there is no Vercel Cron: check for weather warnings every 3 hours
+// (each warning is only sent once).
+const check = () => db.ready.then(() => runDailyCheck({ db, fetchJson: makeFetchJson() }))
+  .catch((err) => console.error('Daily check failed:', err.message));
+setTimeout(check, 60_000).unref();
+setInterval(check, 3 * 60 * 60 * 1000).unref();
 
 app.listen(port, () => {
   console.log(`🌱 Plant Care Inventory running at http://localhost:${port}`);

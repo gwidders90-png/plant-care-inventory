@@ -3,7 +3,8 @@ import multer from 'multer';
 import { badRequest, notFound } from '../http-errors.js';
 import { photoJson, plantJson } from '../serialize.js';
 import { getOwnedPlant } from './plants.js';
-import { isISODate, todayISO } from '../schedule.js';
+import { isISODate } from '../schedule.js';
+import { requestToday } from '../local-date.js';
 
 const TYPES = {
   'image/jpeg': '.jpg',
@@ -58,8 +59,8 @@ export function photosRouter({ db, photoStore, today, maxUploadBytes }) {
   };
   const setCover = (userId, plantId, photoId) =>
     db.run("UPDATE plants SET cover_photo_id = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?", photoId, plantId, userId);
-  const takenOn = (v) => {
-    if (v === undefined || v === null || v === '') return todayISO(today());
+  const takenOn = (v, req) => {
+    if (v === undefined || v === null || v === '') return requestToday(req, today());
     if (!isISODate(v)) throw badRequest('takenOn must be a date (YYYY-MM-DD)');
     return v;
   };
@@ -70,7 +71,7 @@ export function photosRouter({ db, photoStore, today, maxUploadBytes }) {
     if (!req.file) throw badRequest('Choose a photo to upload');
     const mime = sniff(req.file.buffer);
     if (!mime) throw badRequest('That file is not a supported image (JPEG, PNG, WebP, GIF or HEIC)');
-    const date = takenOn(req.body?.takenOn);
+    const date = takenOn(req.body?.takenOn, req);
     const fileName = await photoStore.save(req.file.buffer, { ext: TYPES[mime], mime });
     const { lastInsertRowid } = await db.run(`INSERT INTO photos (user_id, plant_id, kind, file_name, mime_type, caption, taken_on)
       VALUES (?, ?, 'upload', ?, ?, ?, ?)`, req.user.id, plant.id, fileName, mime, text(req.body?.caption, 500), date);
@@ -86,7 +87,7 @@ export function photosRouter({ db, photoStore, today, maxUploadBytes }) {
     const { lastInsertRowid } = await db.run(`INSERT INTO photos
       (user_id, plant_id, kind, url, thumb_url, caption, taken_on, credit, license, license_url, source_url)
       VALUES (?, ?, 'web', ?, ?, ?, ?, ?, ?, ?, ?)`,
-      req.user.id, plant.id, url, httpUrl(b.thumbUrl, 'thumbUrl'), text(b.caption, 500), b.takenOn ? takenOn(b.takenOn) : null,
+      req.user.id, plant.id, url, httpUrl(b.thumbUrl, 'thumbUrl'), text(b.caption, 500), b.takenOn ? takenOn(b.takenOn, req) : null,
       text(b.credit, 300), text(b.license, 100), httpUrl(b.licenseUrl, 'licenseUrl'), httpUrl(b.sourceUrl, 'sourceUrl'),
     );
     if (truthy(b.setCover) || !plant.cover_photo_id) await setCover(req.user.id, plant.id, lastInsertRowid);
@@ -97,7 +98,7 @@ export function photosRouter({ db, photoStore, today, maxUploadBytes }) {
     const p = await getPhoto(req.user.id, req.params.id);
     const b = req.body ?? {};
     const caption = b.caption !== undefined ? text(b.caption, 500) : p.caption;
-    const date = b.takenOn !== undefined ? (b.takenOn ? takenOn(b.takenOn) : null) : p.taken_on;
+    const date = b.takenOn !== undefined ? (b.takenOn ? takenOn(b.takenOn, req) : null) : p.taken_on;
     const credit = b.credit !== undefined ? text(b.credit, 300) : p.credit;
     const license = b.license !== undefined ? text(b.license, 100) : p.license;
     await db.run('UPDATE photos SET caption = ?, taken_on = ?, credit = ?, license = ? WHERE id = ? AND user_id = ?', caption, date, credit, license, p.id, req.user.id);

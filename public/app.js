@@ -15,7 +15,7 @@ const safeUrl = (u) => (typeof u === 'string' && (/^https?:\/\//i.test(u) || u.s
 async function api(path, { method = 'GET', body, form } = {}) {
   const res = await fetch(`/api${path}`, {
     method,
-    headers: body ? { 'Content-Type': 'application/json' } : {},
+    headers: { 'X-Local-Date': todayISO(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: form ?? (body ? JSON.stringify(body) : undefined),
   });
   if (res.status === 204) return null;
@@ -195,43 +195,125 @@ function bindTaskActions(root, tasks, onChange) {
   });
 }
 
+const WEATHER_ICON = (c) => (c == null ? '' : c === 0 ? '☀️' : c <= 2 ? '🌤️' : c === 3 ? '☁️' : c <= 48 ? '🌫️' : c <= 67 ? '🌧️' : c <= 77 ? '🌨️' : c <= 82 ? '🌦️' : c <= 86 ? '🌨️' : '⛈️');
+const dayName = (iso) => (iso === todayISO() ? 'Today' : new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short' }));
+const deg = (t) => (t == null ? '–' : `${Math.round(t)}°`);
+
+function groupByReason(plants) {
+  const groups = new Map();
+  for (const p of plants) groups.set(p.reason, [...(groups.get(p.reason) ?? []), p]);
+  return [...groups].map(([reason, list]) => `<p><strong>${esc(reason)}:</strong> ${list.map((p) => `<a href="#/plants/${p.id}">${esc(p.name)}</a>`).join(', ')}</p>`).join('');
+}
+
+function weatherHtml(w) {
+  if (!w) return '';
+  if (w.error) return `<div class="card small muted">🌦️ Weather isn't available right now (${esc(w.error)}).</div>`;
+  if (!w.location) return '<div class="card small muted">🌦️ <a href="#/settings">Set your location</a> to see the forecast and get frost and extreme-heat warnings.</div>';
+  const alerts = w.alerts.map((a) => `<section class="card alert ${a.type}" role="alert">
+      <h2>${a.type === 'frost' ? '❄️' : '🔥'} ${esc(a.title)}</h2>
+      <p class="small">${a.dates.map((d) => esc(`${dayName(d)} ${niceDate(d)}`)).join(', ')}</p>
+      ${a.plants.length ? groupByReason(a.plants) : '<p class="small">None of your outdoor plants look at risk.</p>'}
+      <details><summary>What to do</summary><p>${esc(a.advice)}</p></details>
+    </section>`).join('');
+  return `${alerts}<section class="card weather">
+    <div class="row spread"><h2>Weather · ${esc(w.location.name || 'your garden')}</h2></div>
+    <div class="forecast">${w.days.map((d) => `<div class="fday${d.min != null && d.min <= 0 ? ' cold' : ''}${d.max != null && d.max >= 35 ? ' hot' : ''}">
+      <div class="small">${esc(dayName(d.date))}</div><div class="wicon" aria-hidden="true">${WEATHER_ICON(d.code)}</div>
+      <div><strong>${deg(d.max)}</strong> <span class="muted">${deg(d.min)}</span></div>
+      ${d.rain ? `<div class="small muted">${Math.round(d.rain * 10) / 10} mm</div>` : ''}</div>`).join('')}</div>
+    <p class="credit"><a href="${safeUrl(w.credit.url)}" target="_blank" rel="noopener">${esc(w.credit.text)}</a></p></section>`;
+}
+
 async function renderToday() {
-  const [agenda, plants] = await Promise.all([api('/tasks/agenda?days=7'), api('/plants')]);
+  const [agenda, plants, weather] = await Promise.all([
+    api('/tasks/agenda?days=7'), api('/plants'), api('/weather').catch((err) => ({ error: err.message })),
+  ]);
   if (!plants.length) {
     view.innerHTML = `<div class="card empty"><h1>Welcome to your garden 🌱</h1>
       <p>Add your first plant to start scheduling watering and care.</p>
-      <a class="btn primary" href="#/plants/new">+ Add a plant</a></div>`;
+      <a class="btn primary" href="#/plants/new">+ Add a plant</a></div>${weatherHtml(weather)}`;
     return;
   }
   const section = (title, list, chip) => `<section class="card"><h2 class="section-title">${title} ${chip}</h2>
     ${list.length ? list.map((t) => taskRow(t)).join('') : '<p class="muted small">Nothing here.</p>'}</section>`;
   const nothing = !agenda.overdue.length && !agenda.dueToday.length;
+  const thirsty = [...agenda.overdue, ...agenda.dueToday].filter((t) => t.type === 'water');
   view.innerHTML = `
     <div class="row spread"><h1>Today · ${esc(niceDate(agenda.today))}</h1><a class="btn" href="#/plants/new">+ Add plant</a></div>
+    ${weatherHtml(weather)}
+    ${thirsty.length >= 2 ? `<div class="row" style="margin-bottom:1rem"><button class="primary" id="water-all">💧 Water all (${thirsty.length})</button>
+      <span class="small muted">Marks every watering due today as done</span></div>` : ''}
     ${nothing ? '<div class="card empty">🎉 All caught up – nothing due today.</div>' : ''}
     ${agenda.overdue.length ? section('Overdue', agenda.overdue, `<span class="chip red">${agenda.overdue.length}</span>`) : ''}
     ${agenda.dueToday.length ? section('Due today', agenda.dueToday, `<span class="chip amber">${agenda.dueToday.length}</span>`) : ''}
     ${section('Next 7 days', agenda.upcoming, `<span class="chip">${agenda.upcoming.length}</span>`)}`;
   bindTaskActions(view, [...agenda.overdue, ...agenda.dueToday, ...agenda.upcoming], renderToday);
+  view.querySelector('#water-all')?.addEventListener('click', async () => {
+    try {
+      const { done } = await api('/tasks/water-all', { method: 'POST', body: {} });
+      toast(`Watered ${done.length} plant${done.length === 1 ? '' : 's'} 💧`);
+      renderToday();
+    } catch (err) { toast(err.message, true); }
+  });
 }
 
 // ── Plant list ───────────────────────────────────────────────────────────────
+const PLANT_VIEWS = [['list', '☰', 'List'], ['small', '▦', 'Small'], ['medium', '▣', 'Medium'], ['large', '▢', 'Large']];
+const savedView = () => { const v = localStorage.getItem('plantView'); return PLANT_VIEWS.some(([k]) => k === v) ? v : 'large'; };
+
+function plantsHtml(plants, mode) {
+  const nick = (p) => (p.nickname ? ` <span class="muted">“${esc(p.nickname)}”</span>` : '');
+  const next = (p) => (p.nextTask ? `${esc((TASK_TYPES[p.nextTask.type] ?? ['📝'])[0])} ${esc(p.nextTask.title)} · ${dueLabel(p.nextTask)}` : '');
+  if (mode === 'list') {
+    return `<div class="card plant-list">${plants.map((p) => `<a class="plant-row" href="#/plants/${p.id}">
+      ${coverImg(p.cover, '')}
+      <div class="info"><div class="name">${esc(p.name)}${nick(p)}</div>
+      ${p.location ? `<div class="small muted">📍 ${esc(p.location)}</div>` : ''}
+      ${p.nextTask ? `<div class="small">${next(p)}</div>` : ''}</div></a>`).join('')}</div>`;
+  }
+  if (mode === 'small') {
+    return `<div class="plant-grid v-small">${plants.map((p) => `<a class="plant-card" href="#/plants/${p.id}" title="${esc(p.name)}" aria-label="${esc(p.name)}">
+      ${coverImg(p.cover, p.name)}</a>`).join('')}</div>`;
+  }
+  if (mode === 'medium') {
+    return `<div class="plant-grid v-medium">${plants.map((p) => `<a class="plant-card" href="#/plants/${p.id}">
+      ${coverImg(p.cover, '')}<div class="body"><div class="name">${esc(p.name)}</div></div></a>`).join('')}</div>`;
+  }
+  return `<div class="plant-grid">${plants.map((p) => `<a class="plant-card" href="#/plants/${p.id}">
+    ${coverImg(p.cover, p.name)}
+    <div class="body"><div class="name">${esc(p.name)}${nick(p)}</div>
+    ${p.location ? `<div class="small muted">📍 ${esc(p.location)}</div>` : ''}
+    ${p.nextTask ? `<div class="small" style="margin-top:.3rem">${next(p)}</div>` : ''}
+    </div></a>`).join('')}</div>`;
+}
+
 async function renderPlants() {
+  let mode = savedView();
   view.innerHTML = `<div class="row spread"><h1>My plants</h1><a class="btn primary" href="#/plants/new">+ Add plant</a></div>
-    <input id="search" type="search" placeholder="Search by name or location…" aria-label="Search plants" style="margin-bottom:1rem">
+    <div class="row toolbar">
+      <input id="search" type="search" placeholder="Search by name or location…" aria-label="Search plants">
+      <div class="seg" role="radiogroup" aria-label="View">${PLANT_VIEWS.map(([k, icon, label]) => `<button type="button" role="radio" data-view="${k}" aria-checked="${k === mode}" title="${label}"><span aria-hidden="true">${icon}</span> ${label}</button>`).join('')}</div>
+    </div>
     <div id="list"></div>`;
   const list = view.querySelector('#list');
-  const load = async (q = '') => {
-    const plants = await api(`/plants${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+  let plants = [];
+  let query = '';
+  const draw = () => {
     list.innerHTML = plants.length
-      ? `<div class="plant-grid">${plants.map((p) => `<a class="plant-card" href="#/plants/${p.id}">
-          ${coverImg(p.cover, p.name)}
-          <div class="body"><div class="name">${esc(p.name)}${p.nickname ? ` <span class="muted">“${esc(p.nickname)}”</span>` : ''}</div>
-          ${p.location ? `<div class="small muted">📍 ${esc(p.location)}</div>` : ''}
-          ${p.nextTask ? `<div class="small" style="margin-top:.3rem">${esc((TASK_TYPES[p.nextTask.type] ?? ['📝'])[0])} ${esc(p.nextTask.title)} · ${dueLabel(p.nextTask)}</div>` : ''}
-          </div></a>`).join('')}</div>`
-      : `<div class="card empty">${q ? 'No plants match that search.' : 'No plants yet. <a href="#/plants/new">Add your first plant</a>.'}</div>`;
+      ? plantsHtml(plants, mode)
+      : `<div class="card empty">${query ? 'No plants match that search.' : 'No plants yet. <a href="#/plants/new">Add your first plant</a>.'}</div>`;
   };
+  const load = async (q = '') => {
+    query = q;
+    plants = await api(`/plants${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+    draw();
+  };
+  view.querySelectorAll('[data-view]').forEach((btn) => btn.addEventListener('click', () => {
+    mode = btn.dataset.view;
+    localStorage.setItem('plantView', mode);
+    view.querySelectorAll('[data-view]').forEach((b) => b.setAttribute('aria-checked', String(b === btn)));
+    draw();
+  }));
   let t;
   view.querySelector('#search').addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => load(e.target.value.trim()), 200); });
   await load();
@@ -550,18 +632,94 @@ function openUpload(plant, onDone) {
 }
 
 // ── Settings ─────────────────────────────────────────────────────────────────
+// ── Notifications (Web Push) ─────────────────────────────────────────────────
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+function b64ToBytes(b64) {
+  const s = atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+}
+async function currentSubscription() {
+  if (!pushSupported()) return null;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+async function enableNotifications() {
+  if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notifications are blocked. Allow them for this site in your browser settings.');
+  const reg = await navigator.serviceWorker.register('/sw.js');
+  await navigator.serviceWorker.ready;
+  const { publicKey } = await api('/push/key');
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
+  await api('/push/subscribe', { method: 'POST', body: { subscription: sub.toJSON() } });
+}
+async function disableNotifications() {
+  const sub = await currentSubscription();
+  if (!sub) return;
+  await api('/push/unsubscribe', { method: 'POST', body: { endpoint: sub.endpoint } }).catch(() => {});
+  await sub.unsubscribe();
+}
+
+// ── Settings ─────────────────────────────────────────────────────────────────
 async function renderSettings() {
-  const [me, sources] = await Promise.all([api('/me'), api('/sources')]);
+  const [me, sources, sub] = await Promise.all([api('/me'), api('/sources'), currentSubscription().catch(() => null)]);
+  const loc = me.location;
+  const pushHtml = !pushSupported()
+    ? (isIOS() && !isStandalone()
+      ? '<p class="warn">On iPhone and iPad, notifications only work once the app is on your Home Screen: tap <strong>Share</strong> → <strong>Add to Home Screen</strong>, open Plant Care from the new icon, then come back here. (Needs iOS 16.4 or later.)</p>'
+      : '<p class="warn">This browser can\'t show notifications. Warnings will still appear on the Today page.</p>')
+    : `<p>${sub ? '✅ Notifications are on for this device.' : 'Get a notification on this device when frost or extreme heat is forecast.'}</p>
+       <div class="row">${sub ? '<button id="push-test">Send a test</button><button id="push-off">Turn off on this device</button>' : '<button class="primary" id="push-on">🔔 Turn on notifications</button>'}</div>
+       ${isIOS() ? '' : '<p class="small muted">On iPhone, add the app to your Home Screen first (Share → Add to Home Screen) and turn notifications on from there.</p>'}`;
+
   view.innerHTML = `<h1>Settings</h1>
     <form class="card" id="me-form">
       <h2>You</h2>
       <label for="s-name">Name</label><input id="s-name" name="name" value="${esc(me.name)}" maxlength="100">
-      <label for="s-hemi">Hemisphere <span class="hint">sets which months count as winter</span></label>
+      <label for="s-hemi">Hemisphere <span class="hint">sets which months count as winter (set automatically from your location)</span></label>
       <select id="s-hemi" name="hemisphere">
         <option value="north" ${me.hemisphere === 'north' ? 'selected' : ''}>Northern (winter Dec–Feb)</option>
         <option value="south" ${me.hemisphere === 'south' ? 'selected' : ''}>Southern (winter Jun–Aug)</option></select>
       <div class="row" style="margin-top:1rem"><button class="primary">Save</button></div>
     </form>
+
+    <form class="card" id="water-form">
+      <h2>💧 Watering days</h2>
+      <label class="check"><input type="checkbox" name="alignWatering" ${me.alignWatering ? 'checked' : ''}>
+        <span><strong>Line up watering days</strong><br><span class="small muted">Plants on the same schedule are watered on the same days – e.g. all your every-3-days plants fall due together. Plants on a 6-day schedule land on every other one of those days. A date may move by up to half its interval once to join in.</span></span></label>
+      <label for="s-anchor">Count shared days from <span class="hint">any date you watered everything</span></label>
+      <input id="s-anchor" type="date" name="wateringAnchor" value="${esc(me.wateringAnchor ?? todayISO())}">
+      <div class="row" style="margin-top:1rem"><button class="primary">Save</button></div>
+    </form>
+
+    <section class="card" id="weather-card">
+      <h2>🌦️ Weather warnings</h2>
+      <p>${loc ? `Location: <strong>${esc(loc.name || `${loc.latitude}, ${loc.longitude}`)}</strong> <button class="link" id="loc-clear">Remove</button>` : 'Set where your garden is to see the forecast and get frost and extreme-heat warnings.'}</p>
+      <form id="loc-search" class="row" role="search">
+        <input name="q" placeholder="Town or suburb, e.g. Bristol" aria-label="Search for a town" style="flex:1;min-width:12rem" minlength="2" maxlength="100" required>
+        <button>Search</button>
+      </form>
+      <div id="loc-results"></div>
+      <button type="button" class="link" id="loc-here">📍 Use my current location</button>
+      <p class="small muted">Only your location rounded to about 1 km is sent to Open-Meteo, the free weather service used for forecasts.</p>
+      <form id="limits-form">
+        <div class="grid-2">
+          <div><label for="s-frost">Frost warning at or below (°C)</label><input id="s-frost" name="frostThreshold" type="number" min="-10" max="10" step="0.5" value="${esc(me.frostThreshold)}"></div>
+          <div><label for="s-heat">Heat warning at or above (°C)</label><input id="s-heat" name="heatThreshold" type="number" min="25" max="50" step="0.5" value="${esc(me.heatThreshold)}"></div>
+        </div>
+        <div class="row" style="margin-top:.8rem"><button class="primary">Save limits</button></div>
+      </form>
+    </section>
+
+    <section class="card"><h2>🔔 Notifications</h2>
+      ${pushHtml}
+      <label class="check"><input type="checkbox" id="s-summary" ${me.dailySummary ? 'checked' : ''}>
+        <span>Also send a morning summary of care tasks due that day</span></label>
+      <p class="small muted">Warnings are checked once a day in the early morning and each is sent only once.</p>
+    </section>
+
     <section class="card"><h2>Reminders in your calendar</h2>
       <p>Download your care tasks as a calendar file and import it into Google Calendar, Apple Calendar or Outlook.
       Re-download after adding tasks to refresh it.</p>
@@ -571,9 +729,66 @@ async function renderSettings() {
     <section class="card"><h2>Account</h2>
       ${session.passwordRequired ? '<p>Your garden is protected by a password.</p><button id="sign-out">Sign out on this device</button>' : ''}
       <p class="small muted">There are no separate accounts yet – this app runs as a single gardener. It's built so a proper login can be added later without losing any plants (see docs/adding-login.md).</p></section>`;
-  view.querySelector('#sign-out')?.addEventListener('click', signOut);
-  view.querySelector('#me-form').addEventListener('submit', async (e) => {
+
+  const $ = (sel) => view.querySelector(sel);
+  const save = async (body, msg) => {
+    try {
+      const r = await api('/me', { method: 'PATCH', body });
+      toast(r.moved ? `${msg} – ${r.moved} watering task${r.moved === 1 ? '' : 's'} lined up` : msg);
+      return r;
+    } catch (err) { toast(err.message, true); return null; }
+  };
+  const setLocation = async (location) => { if (await save({ location }, 'Location saved')) renderSettings(); };
+
+  $('#sign-out')?.addEventListener('click', signOut);
+  $('#me-form').addEventListener('submit', (e) => { e.preventDefault(); save(formData(e.target), 'Settings saved'); });
+  $('#water-form').addEventListener('submit', (e) => {
     e.preventDefault();
-    try { await api('/me', { method: 'PATCH', body: formData(e.target) }); toast('Settings saved'); } catch (err) { toast(err.message, true); }
+    const f = e.target;
+    save({ alignWatering: f.alignWatering.checked, wateringAnchor: f.wateringAnchor.value || null }, 'Watering settings saved');
+  });
+  $('#limits-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    save({ frostThreshold: Number(e.target.frostThreshold.value), heatThreshold: Number(e.target.heatThreshold.value) }, 'Warning limits saved');
+  });
+  $('#loc-clear')?.addEventListener('click', () => setLocation(null));
+  $('#loc-search').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const out = $('#loc-results');
+    out.innerHTML = '<p><span class="spinner"></span> Searching…</p>';
+    try {
+      const places = await api(`/weather/places?q=${encodeURIComponent(e.target.q.value.trim())}`);
+      out.innerHTML = places.length ? places.map((p, i) => `<button type="button" class="result" data-i="${i}">📍 <span><strong>${esc(p.name)}</strong><br><span class="small muted">${esc([p.admin1, p.country].filter(Boolean).join(', '))}</span></span></button>`).join('')
+        : '<p class="muted small">No places found. Try a nearby town.</p>';
+      out.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => {
+        const p = places[Number(b.dataset.i)];
+        setLocation({ name: [p.name, p.admin1].filter(Boolean).join(', '), latitude: p.latitude, longitude: p.longitude, timezone: p.timezone });
+      }));
+    } catch (err) { out.innerHTML = ''; toast(err.message, true); }
+  });
+  $('#loc-here').addEventListener('click', () => {
+    if (!navigator.geolocation) return toast('This browser cannot share your location', true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => setLocation({
+        name: 'My garden',
+        latitude: Math.round(pos.coords.latitude * 100) / 100,
+        longitude: Math.round(pos.coords.longitude * 100) / 100,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      }),
+      () => toast('Could not get your location – search for your town instead', true),
+      { maximumAge: 600000, timeout: 15000 },
+    );
+  });
+  $('#s-summary').addEventListener('change', (e) => save({ dailySummary: e.target.checked }, e.target.checked ? 'Daily summary on' : 'Daily summary off'));
+  const pushAction = (sel, fn, msg) => $(sel)?.addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    try { await fn(); if (msg) toast(msg); renderSettings(); } catch (err) { toast(err.message, true); e.target.disabled = false; }
+  });
+  pushAction('#push-on', enableNotifications, 'Notifications on 🔔');
+  pushAction('#push-off', disableNotifications, 'Notifications off');
+  pushAction('#push-test', async () => {
+    const { sent } = await api('/push/test', { method: 'POST', body: {} });
+    if (!sent) throw new Error('No notification could be sent – try turning notifications off and on again');
+    toast('Test sent – it should arrive in a few seconds');
   });
 }

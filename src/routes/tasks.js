@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { badRequest, notFound } from '../http-errors.js';
 import { taskJson } from '../serialize.js';
 import { getOwnedPlant } from './plants.js';
-import { TASK_TYPES, buildAgenda, completeTask, isISODate, nextDateForMonth, snoozeTask, todayISO } from '../schedule.js';
+import { TASK_TYPES, buildAgenda, completeTask, isISODate, nextDateForMonth, snoozeTask, alignedNext, alignUpcoming } from '../schedule.js';
+import { requestToday } from '../local-date.js';
 import { buildIcs } from '../ics.js';
 
 function intOrNull(v, name) {
@@ -35,9 +36,30 @@ function validateTask(b, { partial }) {
   return out;
 }
 
+const isLinedUp = (user, t) => Boolean(user.align_watering) && t.type === 'water' && Boolean(t.interval_days);
+
+/** Next dates after completing a task, keeping lined-up watering in step. */
+export function nextAfterDone(user, task, date) {
+  return isLinedUp(user, task)
+    ? alignedNext(task, date, user.watering_anchor || date, user.hemisphere)
+    : completeTask(task, date, user.hemisphere);
+}
+
+/** Move every upcoming lined-up watering task onto the shared days. Returns how many moved. */
+export async function lineUpWatering(db, user, today) {
+  if (!user.align_watering) return 0;
+  const anchor = user.watering_anchor || today;
+  const rows = await db.all("SELECT * FROM care_tasks WHERE user_id = ? AND type = 'water' AND interval_days IS NOT NULL AND next_due > ?", user.id, today);
+  const moves = rows
+    .map((t) => [t, alignUpcoming(t, anchor, today, user.hemisphere)])
+    .filter(([t, d]) => d !== t.next_due);
+  if (moves.length) await db.batch(moves.map(([t, d]) => ['UPDATE care_tasks SET next_due = ? WHERE id = ? AND user_id = ?', d, t.id, user.id]));
+  return moves.length;
+}
+
 export function tasksRouter({ db, today }) {
   const r = Router();
-  const todayStr = (req) => (isISODate(req.query?.today) ? req.query.today : todayISO(today()));
+  const todayStr = (req) => requestToday(req, today());
   const getTask = async (userId, id) => {
     const t = await db.get('SELECT t.*, p.name AS plant_name FROM care_tasks t JOIN plants p ON p.id = t.plant_id WHERE t.id = ? AND t.user_id = ?', Number(id), userId);
     if (!t) throw notFound('Task not found');
@@ -63,6 +85,9 @@ export function tasksRouter({ db, today }) {
     }
     v.title ??= TASK_TYPES[v.type];
     v.next_due ??= todayStr(req);
+    if (isLinedUp(req.user, v) && v.next_due > todayStr(req)) {
+      v.next_due = alignUpcoming(v, req.user.watering_anchor || todayStr(req), todayStr(req), req.user.hemisphere);
+    }
     const cols = Object.keys(v);
     const { lastInsertRowid } = await db.run(
       `INSERT INTO care_tasks (user_id, plant_id, ${cols.join(', ')}) VALUES (?, ?, ${cols.map(() => '?').join(', ')})`,
@@ -92,12 +117,33 @@ export function tasksRouter({ db, today }) {
     const date = req.body?.date ?? todayStr(req);
     if (!isISODate(date)) throw badRequest('date must be YYYY-MM-DD');
     const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 1000) || null : null;
-    const next = completeTask(t, date, req.user.hemisphere);
+    const next = nextAfterDone(req.user, t, date);
     await db.batch([
       ['UPDATE care_tasks SET last_done = ?, next_due = ? WHERE id = ? AND user_id = ?', next.last_done, next.next_due, t.id, req.user.id],
       ["INSERT INTO care_log (user_id, plant_id, task_id, action, on_date, note) VALUES (?, ?, ?, 'done', ?, ?)", req.user.id, t.plant_id, t.id, date, note],
     ]);
     res.json(taskJson(await getTask(req.user.id, t.id)));
+  });
+
+  r.post('/tasks/align', async (req, res) => {
+    res.json({ moved: await lineUpWatering(db, req.user, todayStr(req)) });
+  });
+
+  // Tick off every watering task that is due today or overdue, in one go.
+  r.post('/tasks/water-all', async (req, res) => {
+    const date = req.body?.date ?? todayStr(req);
+    if (!isISODate(date)) throw badRequest('date must be YYYY-MM-DD');
+    const due = await db.all("SELECT * FROM care_tasks WHERE user_id = ? AND type = 'water' AND next_due IS NOT NULL AND next_due <= ?", req.user.id, date);
+    if (due.length) {
+      await db.batch(due.flatMap((t) => {
+        const next = nextAfterDone(req.user, t, date);
+        return [
+          ['UPDATE care_tasks SET last_done = ?, next_due = ? WHERE id = ? AND user_id = ?', next.last_done, next.next_due, t.id, req.user.id],
+          ["INSERT INTO care_log (user_id, plant_id, task_id, action, on_date) VALUES (?, ?, ?, 'done', ?)", req.user.id, t.plant_id, t.id, date],
+        ];
+      }));
+    }
+    res.json({ done: due.map((t) => t.id) });
   });
 
   r.post('/tasks/:id/snooze', async (req, res) => {

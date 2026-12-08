@@ -98,3 +98,37 @@ export function buildAgenda(tasks, today, days = 7) {
   }
   return agenda;
 }
+
+// ── Lined-up watering days ─────────────────────────────────────────────────────
+// Shared watering days are anchor + k × interval. Every interval uses the same anchor, so a 6-day
+// plant's days are also 3-day days.
+
+/** The shared day nearest to `target` for this interval (ties → the earlier day). */
+export function alignedDate(target, anchor, interval) {
+  const diff = daysBetween(anchor, target);
+  const k = Math.floor(diff / interval);
+  const lower = addDays(anchor, k * interval);
+  const upper = addDays(lower, interval);
+  return daysBetween(lower, target) <= daysBetween(target, upper) ? lower : upper;
+}
+
+/**
+ * Next due date for a lined-up task completed on `doneOn`: the shared day nearest to the normal
+ * next date, and always at least one day after `doneOn`.
+ */
+export function alignedNext(task, doneOn, anchor, hemisphere = 'north') {
+  const interval = intervalFor(task, doneOn, hemisphere);
+  if (interval == null) return { last_done: doneOn, next_due: null };
+  let next = alignedDate(addDays(doneOn, interval), anchor, interval);
+  if (next <= doneOn) next = addDays(next, interval);
+  return { last_done: doneOn, next_due: next };
+}
+
+/** Where an upcoming task moves to when lining up (never before today). */
+export function alignUpcoming(task, anchor, today, hemisphere = 'north') {
+  const interval = intervalFor(task, task.next_due, hemisphere);
+  if (interval == null || !task.next_due) return task.next_due;
+  let d = alignedDate(task.next_due, anchor, interval);
+  while (d < today) d = addDays(d, interval);
+  return d;
+}
