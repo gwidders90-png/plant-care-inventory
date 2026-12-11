@@ -3,7 +3,9 @@
 // Uploaded photo files stay in photo storage; the backup records their keys so they reappear after a
 // restore into the same app. Restore REPLACES this user's plants; it never deletes photo files.
 import { Router } from 'express';
-import { badRequest } from '../http-errors.js';
+import { badRequest, notFound } from '../http-errors.js';
+import { isISODate } from '../schedule.js';
+import { backupUser, listBackups, KEEP_DAYS } from '../auto-backup.js';
 
 export const BACKUP_FORMAT = 'track-my-leaf-babies-backup';
 
@@ -87,7 +89,7 @@ export async function restoreBackup(db, user, b) {
   return { plants: created.plants.length, tasks: created.care_tasks.length, photos: created.photos.length };
 }
 
-export function backupRouter({ db, dbLabel }) {
+export function backupRouter({ db, dbLabel, backupStore, today }) {
   const r = Router();
 
   r.get('/backup/info', async (req, res) => {
@@ -110,6 +112,31 @@ export function backupRouter({ db, dbLabel }) {
     res.set('Content-Disposition', `attachment; filename="leaf-babies-backup-${date}.json"`);
     res.set('Cache-Control', 'no-store');
     res.json(backup);
+  });
+
+  // Automatic daily backups kept in private storage.
+  r.get('/backup/auto', async (req, res) => {
+    if (!backupStore) return res.json({ enabled: false, keepDays: KEEP_DAYS, backups: [] });
+    const list = await listBackups(backupStore, req.user.id);
+    res.json({ enabled: true, keepDays: KEEP_DAYS, backups: list.map((b) => ({ date: b.date, size: b.size, savedAt: b.uploadedAt })) });
+  });
+
+  r.post('/backup/auto', async (req, res) => {
+    if (!backupStore) throw badRequest('Backup storage is not set up');
+    const result = await backupUser({ db, store: backupStore, user: req.user, now: today(), overwrite: true });
+    if (!result.saved) throw badRequest('There are no plants to back up yet');
+    res.status(201).json(result);
+  });
+
+  r.get('/backup/auto/:date', async (req, res) => {
+    if (!backupStore || !isISODate(req.params.date)) throw notFound('Backup not found');
+    const b = (await listBackups(backupStore, req.user.id)).find((x) => x.date === req.params.date);
+    const stream = b && (await backupStore.open(b.key));
+    if (!stream) throw notFound('Backup not found');
+    res.set('Content-Type', 'application/json');
+    res.set('Content-Disposition', `attachment; filename="leaf-babies-backup-${b.date}.json"`);
+    res.set('Cache-Control', 'no-store');
+    stream.pipe(res);
   });
 
   r.post('/backup/restore', async (req, res) => {

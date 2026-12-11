@@ -89,7 +89,7 @@ button:disabled { opacity: .6; cursor: default; }
 .accent { background: var(--terracotta); border-color: var(--terracotta); color: #fff; }
 .accent:hover { background: var(--terracotta-dark); border-color: var(--terracotta-dark); }
 .danger { color: var(--red); }
-.link { border: 0; background: none; color: var(--green); padding: .2rem .3rem; min-height: auto; text-decoration: underline; }
+.link { border: 0; background: none; color: var(--green); padding: .2rem .3rem; min-height: auto; text-decoration: underline; font-weight: inherit; }
 .icon-btn { padding: .35rem .6rem; min-height: 34px; font-size: .9rem; }
 
 label { display: block; font-weight: 700; font-size: .9rem; margin: .6rem 0 .25rem; }
@@ -223,6 +223,11 @@ details > summary { cursor: pointer; font-weight: 800; color: var(--forest); mar
 @media (max-width: 480px) {
   .forecast { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+
+/* Automatic backups */
+.auto-backups { list-style: none; padding: 0; margin: .3rem 0 .6rem; }
+.auto-backups li { display: flex; justify-content: space-between; align-items: center; padding: .3rem 0; border-top: 1px solid var(--line); }
+.auto-backups li:first-child { border-top: 0; }
 
 /* Brand moments */
 .hero-art { width: min(100%, 360px); margin: 0 auto .4rem; height: auto; }

@@ -15,17 +15,18 @@ import { pushRouter } from './routes/push.js';
 import { backupRouter } from './routes/backup.js';
 import { makeFetchJson } from './sources/http.js';
 import { runDailyCheck } from './daily-check.js';
+import { runAutoBackups } from './auto-backup.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
 export function createApp({
-  db, photoStore, resolveUser = defaultResolveUser, fetchImpl, env = process.env, now, setupProblems = [], pushSender, dbLabel,
+  db, photoStore, resolveUser = defaultResolveUser, fetchImpl, env = process.env, now, setupProblems = [], pushSender, dbLabel, backupStore,
 }) {
   const app = express();
   const sources = createSources({ fetchImpl, env });
   const today = now ?? (() => new Date());
   const fetchJson = makeFetchJson(fetchImpl);
-  const deps = { db, photoStore, sources, today, fetchJson, pushSender, env, dbLabel, maxUploadBytes: env.VERCEL ? 4 * 1024 * 1024 : 10 * 1024 * 1024 };
+  const deps = { db, photoStore, backupStore, sources, today, fetchJson, pushSender, env, dbLabel, maxUploadBytes: env.VERCEL ? 4 * 1024 * 1024 : 10 * 1024 * 1024 };
   const gate = createGate(env, { setupProblems });
 
   app.disable('x-powered-by');
@@ -40,7 +41,10 @@ export function createApp({
     if (env.CRON_SECRET && req.get('authorization') !== `Bearer ${env.CRON_SECRET}`) return res.status(401).json({ error: 'Unauthorized' });
     try {
       await db.ready;
-      res.json(await runDailyCheck({ db, fetchJson, sender: pushSender, env, now: today() }));
+      const result = await runDailyCheck({ db, fetchJson, sender: pushSender, env, now: today() });
+      // Daily automatic backup (skipped while setup is incomplete, so a half-connected app never saves one).
+      if (backupStore && !setupProblems.length) result.backups = await runAutoBackups({ db, store: backupStore, now: today() });
+      res.json(result);
     } catch (err) {
       next(err);
     }

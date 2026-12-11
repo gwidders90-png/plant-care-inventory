@@ -25,6 +25,20 @@ export function localPhotoStore(dir) {
     async remove(key) {
       await fs.promises.rm(fullPath(key), { force: true });
     },
+    /** Save under a chosen name (used for automatic backups). */
+    async saveAs(name, buffer, mime, { overwrite = false } = {}) {
+      fs.mkdirSync(dir, { recursive: true });
+      await fs.promises.writeFile(fullPath(name), buffer, { flag: overwrite ? 'w' : 'wx' });
+      return path.basename(name);
+    },
+    async list() {
+      if (!fs.existsSync(dir)) return [];
+      const names = await fs.promises.readdir(dir);
+      return Promise.all(names.map(async (name) => {
+        const st = await fs.promises.stat(fullPath(name));
+        return { key: name, size: st.size, uploadedAt: st.mtime.toISOString() };
+      }));
+    },
   };
 }
 
@@ -55,14 +69,14 @@ function blobError(err) {
   return e;
 }
 
-export async function blobPhotoStore(env = process.env) {
-  const { put, get, del } = await import('@vercel/blob');
+export async function blobPhotoStore(env = process.env, { prefix = 'photos/' } = {}) {
+  const { put, get, del, list } = await import('@vercel/blob');
   const auth = blobSettings(env) ?? {};
   return {
     kind: 'blob',
     async save(buffer, { ext, mime }) {
       try {
-        const result = await put(`photos/${crypto.randomUUID()}${ext}`, buffer, {
+        const result = await put(`${prefix}${crypto.randomUUID()}${ext}`, buffer, {
           access: 'private',
           contentType: mime,
           addRandomSuffix: false,
@@ -86,6 +100,28 @@ export async function blobPhotoStore(env = process.env) {
     },
     async remove(key) {
       await del(key, auth);
+    },
+    /** Save under a chosen name (used for automatic backups). */
+    async saveAs(name, buffer, mime, { overwrite = false } = {}) {
+      try {
+        const result = await put(`${prefix}${name}`, buffer, {
+          access: 'private', contentType: mime, addRandomSuffix: false, allowOverwrite: overwrite, ...auth,
+        });
+        return result.pathname;
+      } catch (err) {
+        console.error(err);
+        throw blobError(err);
+      }
+    },
+    async list() {
+      const out = [];
+      let cursor;
+      do {
+        const page = await list({ prefix, cursor, limit: 1000, ...auth });
+        out.push(...page.blobs.map((b) => ({ key: b.pathname, size: b.size, uploadedAt: new Date(b.uploadedAt).toISOString() })));
+        cursor = page.hasMore ? page.cursor : undefined;
+      } while (cursor);
+      return out;
     },
   };
 }

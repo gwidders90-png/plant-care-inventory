@@ -151,6 +151,7 @@ function renderSetup(problems) {
   setNavVisible(false);
   const help = {
     APP_PASSWORD: 'Add an environment variable called <b>APP_PASSWORD</b> (Vercel project → Settings → Environment Variables), then redeploy.',
+    APP_DATABASE_URL: 'This deployment was given its own <b>temporary copy</b> of the database, so your plants would not be kept. To protect them the app has stopped here. Add <b>APP_DATABASE_URL</b> and <b>APP_DATABASE_AUTH_TOKEN</b> for your main Turso database (Vercel project → Settings → Environment Variables, Production), then redeploy. Your plants are safe in the main database.',
   };
   view.innerHTML = `<div class="card" style="max-width:640px;margin:2rem auto">
     <h1>🪴 Almost there – setup needed</h1>
@@ -668,7 +669,7 @@ async function disableNotifications() {
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 async function renderSettings() {
-  const [me, sources, sub, info] = await Promise.all([api('/me'), api('/sources'), currentSubscription().catch(() => null), api('/backup/info').catch(() => null)]);
+  const [me, sources, sub, info, auto] = await Promise.all([api('/me'), api('/sources'), currentSubscription().catch(() => null), api('/backup/info').catch(() => null), api('/backup/auto').catch(() => null)]);
   const loc = me.location;
   const pushHtml = !pushSupported()
     ? (isIOS() && !isStandalone()
@@ -733,12 +734,18 @@ async function renderSettings() {
     <section class="card" id="data-card"><h2>💾 Your data &amp; backups</h2>
       ${info?.perDeploymentCopy ? '<p class="warn"><strong>⚠️ This version of the app is saving to its own temporary copy of the database.</strong> Plants you add now will seem to disappear after the next update. Set APP_DATABASE_URL and APP_DATABASE_AUTH_TOKEN in Vercel to your main database (see the README), then redeploy.</p>' : ''}
       ${info ? `<p>Saved in: <strong>${esc(info.database)}</strong><br><span class="small muted">${info.plants} plant${info.plants === 1 ? '' : 's'} · ${info.tasks} care task${info.tasks === 1 ? '' : 's'} · ${info.photos} photo${info.photos === 1 ? '' : 's'}</span></p>` : ''}
-      <p class="small muted">App updates never delete your plants. If this ever shows a different database or no plants, your plants are still in the old database – the app has been connected to a new one (Vercel → Storage).</p>
+      <p class="small muted">App updates never delete your plants: the live app always uses this same database, and it stops with a setup message rather than start on an empty copy.</p>
       <div class="row">
         <a class="btn primary" href="/api/backup" download>⬇️ Download backup</a>
         <label class="btn" style="margin:0;font-weight:700">⬆️ Restore from backup<input type="file" id="restore-file" accept="application/json,.json" hidden></label>
       </div>
       <p class="small muted">The backup has your plants, care advice, tasks, history, settings and photo details. Your own photo files stay in photo storage and reappear after a restore into this app.</p>
+      ${auto?.enabled ? `<h3>Automatic backups</h3>
+      <p class="small muted">A backup is saved to your private storage every day; the last ${auto.keepDays} days are kept.</p>
+      ${auto.backups.length ? `<ul class="auto-backups">${auto.backups.slice(0, 7).map((b) => `<li><span>${esc(niceDate(b.date))}</span>
+        <span class="row"><a class="link" href="/api/backup/auto/${esc(b.date)}" download>Download</a><button type="button" class="link" data-restore-auto="${esc(b.date)}">Restore</button></span></li>`).join('')}</ul>
+        ${auto.backups.length > 7 ? `<p class="small muted">…and ${auto.backups.length - 7} older.</p>` : ''}` : '<p class="small muted">No automatic backups yet.</p>'}
+      <button type="button" id="backup-now">💾 Back up now</button>` : ''}
     </section>
     <section class="card"><h2>Account</h2>
       ${session.passwordRequired ? '<p>Your garden is protected by a password.</p><button id="sign-out">Sign out on this device</button>' : ''}
@@ -755,17 +762,30 @@ async function renderSettings() {
   const setLocation = async (location) => { if (await save({ location }, 'Location saved')) renderSettings(); };
 
   $('#sign-out')?.addEventListener('click', signOut);
+  const restore = async (backup) => {
+    const n = Array.isArray(backup.plants) ? backup.plants.length : 0;
+    if (!confirm(`Restore ${n} plant${n === 1 ? '' : 's'} from this backup (${backup.exportedAt?.slice(0, 10) ?? 'unknown date'})?\n\nThis replaces the plants currently in the app.`)) return;
+    const r = await api('/backup/restore', { method: 'POST', body: { backup, confirm: true } });
+    toast(`Restored ${r.plants} plant${r.plants === 1 ? '' : 's'} 🪴`);
+    renderSettings();
+  };
+  $('#backup-now')?.addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    try { await api('/backup/auto', { method: 'POST', body: {} }); toast('Backup saved 💾'); renderSettings(); } catch (err) { toast(err.message, true); e.target.disabled = false; }
+  });
+  view.querySelectorAll('[data-restore-auto]').forEach((btn) => btn.addEventListener('click', async () => {
+    try {
+      const res = await fetch(`/api/backup/auto/${btn.dataset.restoreAuto}`, { headers: { 'X-Local-Date': todayISO() } });
+      if (!res.ok) throw new Error('Could not open that backup');
+      await restore(await res.json());
+    } catch (err) { toast(err.message, true); }
+  }));
   $('#restore-file').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     e.target.value = '';
     if (!file) return;
     try {
-      const backup = JSON.parse(await file.text());
-      const n = Array.isArray(backup.plants) ? backup.plants.length : 0;
-      if (!confirm(`Restore ${n} plant${n === 1 ? '' : 's'} from this backup (${backup.exportedAt?.slice(0, 10) ?? 'unknown date'})?\n\nThis replaces the plants currently in the app.`)) return;
-      const r = await api('/backup/restore', { method: 'POST', body: { backup, confirm: true } });
-      toast(`Restored ${r.plants} plant${r.plants === 1 ? '' : 's'} 🪴`);
-      renderSettings();
+      await restore(JSON.parse(await file.text()));
     } catch (err) { toast(err instanceof SyntaxError ? 'That file is not a backup' : err.message, true); }
   });
   $('#me-form').addEventListener('submit', (e) => { e.preventDefault(); save(formData(e.target), 'Settings saved'); });

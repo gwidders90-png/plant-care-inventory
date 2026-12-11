@@ -7,6 +7,9 @@ import { createClient } from '@libsql/client';
 import { openDb } from '../src/db.js';
 import { createApp } from '../src/app.js';
 import { localPhotoStore } from '../src/photo-store.js';
+import { setupProblemsFor } from '../src/bootstrap.js';
+import { dbConfigFromEnv } from '../src/db.js';
+import { backupUser, listBackups, runAutoBackups } from '../src/auto-backup.js';
 
 const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'leaf-backup-'));
@@ -54,6 +57,7 @@ before(async () => {
     env: {},
     now: () => new Date('2026-06-05T12:00:00'),
     dbLabel: 'my-garden.turso.io',
+    backupStore: localPhotoStore(path.join(tmp, 'auto-backups')),
   });
   await new Promise((resolve) => { server = app.listen(0, resolve); });
   base = `http://127.0.0.1:${server.address().port}/api`;
@@ -111,4 +115,70 @@ test('backup downloads everything and restore brings it all back (tasks, log, ph
   assert.equal(file.status, 200);
   assert.ok(photo.id);
   assert.equal((await call('GET', '/me')).data.frostThreshold, 3);
+});
+
+// ── Future updates can never silently start on an empty copy ─────────────────
+test('live app refuses to run on a per-deployment database copy unless pinned to the main database', () => {
+  const vercel = { VERCEL: '1', BLOB_STORE_ID: 'store_abc', APP_PASSWORD: 'x' };
+  const copy = { ...vercel, VERCEL_ENV: 'production', TURSO_DATABASE_URL: 'libsql://dpl-68b5huq5-vercel-icfg-x.aws-us-east-1.turso.io' };
+  assert.deepEqual(setupProblemsFor(copy, dbConfigFromEnv(copy)), ['APP_DATABASE_URL']);
+
+  const pinned = { ...copy, APP_DATABASE_URL: 'libsql://database-main-vercel-icfg-x.turso.io', APP_DATABASE_AUTH_TOKEN: 't' };
+  assert.deepEqual(setupProblemsFor(pinned, dbConfigFromEnv(pinned)), []);
+
+  const preview = { ...copy, VERCEL_ENV: 'preview' }; // test versions may use their own copy
+  assert.deepEqual(setupProblemsFor(preview, dbConfigFromEnv(preview)), []);
+
+  const main = { ...vercel, VERCEL_ENV: 'production', TURSO_DATABASE_URL: 'libsql://database-main-vercel-icfg-x.turso.io' };
+  assert.deepEqual(setupProblemsFor(main, dbConfigFromEnv(main)), []);
+  assert.deepEqual(setupProblemsFor({}, dbConfigFromEnv({ DATA_DIR: tmp })), []); // running on your own computer
+});
+
+test('automatic backups: one per day, never empty, oldest pruned, listed and restorable', async () => {
+  const store = localPhotoStore(path.join(tmp, 'unit-backups'));
+  const unitDb = openDb({ url: ':memory:' });
+  await unitDb.ready;
+  const me = () => unitDb.get('SELECT * FROM users WHERE id = 1');
+
+  assert.deepEqual(await backupUser({ db: unitDb, store, user: await me() }), { saved: false, reason: 'empty' });
+
+  await unitDb.run("INSERT INTO plants (user_id, name) VALUES (1, 'Peace lily')");
+  const day = (d) => new Date(`2026-12-${d}T12:00:00Z`);
+  assert.equal((await backupUser({ db: unitDb, store, user: await me(), now: day(10) })).saved, true);
+  assert.equal((await backupUser({ db: unitDb, store, user: await me(), now: day(10) })).reason, 'exists');
+  await backupUser({ db: unitDb, store, user: await me(), now: day(11), keep: 2 });
+  await backupUser({ db: unitDb, store, user: await me(), now: day(12), keep: 2 });
+  assert.deepEqual((await listBackups(store, 1)).map((b) => b.date), ['2026-12-12', '2026-12-11']);
+
+  // Emptied database: the daily run saves nothing, so the good backups stay.
+  await unitDb.run('DELETE FROM plants');
+  assert.deepEqual(await runAutoBackups({ db: unitDb, store, now: day(13) }), { saved: 0 });
+  assert.equal((await listBackups(store, 1)).length, 2);
+  unitDb.close();
+});
+
+test('automatic backups through the app: back up now, list, download, restore; the daily job saves one', async () => {
+  await db.batch(['care_log', 'photos', 'care_tasks', 'plants'].map((t) => [`DELETE FROM ${t}`]));
+  assert.equal((await call('POST', '/backup/auto', {})).status, 400); // nothing to back up yet
+
+  await call('POST', '/plants', { name: 'Aloe vera', location: 'Kitchen window' });
+  const now = (await call('POST', '/backup/auto', {})).data;
+  assert.equal(now.saved, true);
+  const auto = (await call('GET', '/backup/auto')).data;
+  assert.equal(auto.enabled, true);
+  assert.equal(auto.keepDays, 30);
+  assert.deepEqual(auto.backups.map((b) => b.date), [now.date]);
+
+  const file = await call('GET', `/backup/auto/${now.date}`);
+  assert.match(file.headers.get('content-disposition'), /leaf-babies-backup-/);
+  assert.deepEqual(file.data.plants.map((p) => p.name), ['Aloe vera']);
+  assert.equal((await call('GET', '/backup/auto/2001-01-01')).status, 404);
+  assert.equal((await call('GET', '/backup/auto/not-a-date')).status, 404);
+
+  await call('POST', '/plants', { name: 'Oops' });
+  await call('POST', '/backup/restore', { backup: file.data, confirm: true });
+  assert.deepEqual((await call('GET', '/plants')).data.map((p) => p.name), ['Aloe vera']);
+
+  const cron = (await call('GET', '/cron/daily')).data;
+  assert.deepEqual(cron.backups, { saved: 0 }); // today's backup already exists
 });

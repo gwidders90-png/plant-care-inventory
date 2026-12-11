@@ -1,6 +1,7 @@
 <!--
 Sync Impact Report
-- Version change: 1.1.0 → 1.2.0 (MINOR: privacy guidance expanded for weather and notifications)
+- Version change: 1.2.0 → 1.3.0 (MINOR: new Principle VI – Data Durability)
+- Previous: 1.1.0 → 1.2.0 (MINOR: privacy guidance expanded for weather and notifications)
 - Modified principles: IV. Respect Media Licences & Privacy (a garden location, rounded to about
   1 km, may be sent to the weather service once the user sets it; notifications go through the
   browser's push service with encrypted content)
@@ -70,6 +71,20 @@ Rationale: care advice that cannot be traced cannot be trusted or corrected.
 - API endpoints MUST have integration tests covering the main happy path and validation failures.
 - External source adapters MUST be tested against recorded/mock responses, never live services.
 
+### VI. Data Durability
+
+The gardener's plants, history and photos MUST survive every update.
+
+- The live app MUST use one fixed database for every deployment. It MUST refuse to start (with a
+  clear setup message) rather than run on a per-deployment or otherwise temporary copy.
+- Schema changes MUST only add (tables, columns); a test MUST prove an older database keeps all
+  data when a new version starts.
+- A full backup MUST be saved automatically at least daily to private storage, keeping at least
+  30 days, and an empty garden MUST never replace a good backup. The gardener MUST be able to
+  download and restore backups from the app.
+- Rationale: an update once started the app on an empty database copy; the plants were only
+  recovered by hand. This must never depend on luck again.
+
 ## Technology Constraints
 
 - Runtime: Node.js LTS (22+). Storage: a SQLite-compatible database (a local file, or hosted libSQL
@@ -93,4 +108,4 @@ redefined principles, MINOR for added principles or sections, PATCH for wording)
 include a Constitution Check against the principles above, and any deliberate violation MUST be
 justified in the plan's Complexity Tracking table.
 
-**Version**: 1.2.0 | **Ratified**: 2026-12-08 | **Last Amended**: 2026-12-08
+**Version**: 1.3.0 | **Ratified**: 2026-12-08 | **Last Amended**: 2026-12-11

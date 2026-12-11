@@ -33,9 +33,9 @@ brand style guide.
   watering suggestions are halved for plants in pots.
 - **Pictures**: pick freely licensed web images (credit and licence are saved and shown) or upload
   your own progress photos (it can use your phone camera) to build a timeline.
-- **Backups**: Settings → *Your data & backups* shows which database the app is saved in and how many
-  plants it holds, lets you **download a backup** file and **restore** from one. App updates never
-  delete data (an automated test checks an older database keeps every plant after an update).
+- **Backups**: a backup is saved automatically every day (last 30 kept). Settings → *Your data &
+  backups* shows which database the app uses, lists the automatic backups, and lets you **download**
+  a backup or **restore** one. Updates can't empty the app (see *Keeping your data safe* below).
 - **Password protected** when online, and **ready for a proper login**: every record belongs to a
   user. See [docs/adding-login.md](docs/adding-login.md).
 
@@ -52,7 +52,7 @@ npm start
 Open http://localhost:3000. On your phone, use `http://<your-computer's-IP>:3000` while on the same Wi-Fi.
 
 ```bash
-npm test     # 53 automated tests
+npm test     # 57 automated tests
 npm run dev  # restart automatically when files change
 ```
 
@@ -88,6 +88,13 @@ hosted database (**Turso**) and private photo storage (**Vercel Blob**), both ad
 2. **Add the database**: Project → **Storage** → *Create Database* → **Turso Cloud** (Marketplace) →
    free plan → create → **Connect** to this project (all environments). This adds
    `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`.
+   **Then pin the app to that database** – Vercel's Turso connection gives every deployment its own
+   empty copy (address starting `dpl-`), which would make the app look empty after each update:
+   open the database in Turso (*Storage → the database → Open in Turso*), create a token for the
+   main database (read & write, no expiry), and add two Production environment variables:
+   `APP_DATABASE_URL` = the main database's `libsql://…turso.io` address and
+   `APP_DATABASE_AUTH_TOKEN` = that token (tick *Sensitive*). The live app refuses to start on a
+   per-deployment copy until these are set.
 3. **Add photo storage**: Project → **Storage** → *Create* → **Blob** → choose **Private** access →
    create → **Connect** to this project with all environments ticked. This adds `BLOB_STORE_ID`
    (and `BLOB_READ_WRITE_TOKEN` if you tick that option). Custom prefixes also work.
@@ -99,18 +106,19 @@ hosted database (**Turso**) and private photo storage (**Vercel Blob**), both ad
    to new deployments).
 6. Open your `https://….vercel.app` link, enter the password, and add it to your phone's home screen.
 
-The tables are created automatically on first use, and updates only ever *add* columns – they never
-remove plants. **Important – one database for every deployment.** Vercel's Turso connection can create a separate
-copy of the database for each deployment (its address starts with `dpl-`). The app then starts empty
-after every update. In Vercel → Storage → your Turso database, make sure Production deployments do
-**not** get their own database branch – or, simplest, set `APP_DATABASE_URL` and
-`APP_DATABASE_AUTH_TOKEN` to your main database, which the app then always uses. Settings → *Your data &
-backups* shows a warning if the app is on a per-deployment copy.
+### Keeping your data safe across updates
 
-If the app suddenly looks empty after a deploy, it has been connected to a different
-(new, empty) database: check *Settings → Your data & backups → Saved in*, and in Vercel → Project →
-Settings → Environment Variables check that `TURSO_DATABASE_URL` still points at your original
-database (Vercel → Storage lists them). Point it back and redeploy, and your plants reappear.
+- **One database, always.** With `APP_DATABASE_URL` / `APP_DATABASE_AUTH_TOKEN` set, every deployment
+  uses your main database. If the live app is ever handed a per-deployment copy (`dpl-…`) instead, it
+  shows a *setup needed* page rather than starting empty. Test (Preview) deployments may use copies.
+- **Updates only add.** Tables are created on first use and updates only ever *add* columns; an
+  automated test starts the new version on an older database and checks every plant survives.
+- **Automatic daily backups** go to your private Blob storage (`backups/`), one per day, last 30 kept,
+  and never an empty one. *Settings → Your data & backups* lists them (Download / Restore) and has
+  *Back up now*. They run with the daily job, so set `CRON_SECRET`.
+- **Your own backups**: *Download backup* any time; *Restore from backup* replaces the current plants.
+- Vercel's Turso connection still creates an unused empty copy for each deployment. They are
+  harmless; delete old `dpl-…` databases in the Turso dashboard now and then.
 
 If the setup page still shows, it lists exactly
 which of the steps above is missing.
@@ -162,6 +170,7 @@ src/
   local-date.js      the gardener's date (the browser sends it; servers run in UTC)
   weather.js         Open-Meteo forecast + place search, frost/heat warnings
   push.js            Web Push notifications
+  auto-backup.js     daily automatic backups to private storage
   daily-check.js     daily warnings + care summary (Vercel Cron / local timer)
   routes/            plants, tasks, photos, sources, me, weather, push
   sources/           library, perenual, inaturalist, wikipedia, commons adapters
@@ -172,6 +181,7 @@ tests/               node:test unit + API + source-adapter tests
 specs/001-plant-care-inventory/   Spec Kit: the app (spec, plan, research, data model, API, tasks)
 specs/002-vercel-hosting/         Spec Kit: hosting on Vercel with a password
 specs/003-views-watering-weather/ Spec Kit: plant views, lined-up watering, weather warnings
+specs/004-data-safety/            Spec Kit: one database for every update, automatic backups
 .specify/            Spec Kit templates, scripts and the project constitution
 ```
 
