@@ -81,7 +81,7 @@ test('backup downloads everything and restore brings it all back (tasks, log, ph
   await call('PATCH', '/me', { frostThreshold: 3 });
 
   const info = (await call('GET', '/backup/info')).data;
-  assert.deepEqual(info, { database: 'my-garden.turso.io', plants: 1, tasks: 1, photos: 1 });
+  assert.deepEqual(info, { database: 'my-garden.turso.io', perDeploymentCopy: false, plants: 1, tasks: 1, photos: 1 });
 
   const dl = await call('GET', '/backup');
   assert.match(dl.headers.get('content-disposition'), /attachment; filename="leaf-babies-backup-/);

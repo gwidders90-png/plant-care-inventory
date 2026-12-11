@@ -92,7 +92,16 @@ export function backupRouter({ db, dbLabel }) {
 
   r.get('/backup/info', async (req, res) => {
     const count = async (t) => (await db.get(`SELECT COUNT(*) AS n FROM ${t} WHERE user_id = ?`, req.user.id)).n;
-    res.json({ database: dbLabel ?? 'local', plants: await count('plants'), tasks: await count('care_tasks'), photos: await count('photos') });
+    const database = dbLabel ?? 'local';
+    res.json({
+      database,
+      // Vercel's Turso connection can give each deployment its own throw-away copy (named dpl-…);
+      // anything saved there disappears from view at the next update.
+      perDeploymentCopy: /^dpl-/i.test(database),
+      plants: await count('plants'),
+      tasks: await count('care_tasks'),
+      photos: await count('photos'),
+    });
   });
 
   r.get('/backup', async (req, res) => {

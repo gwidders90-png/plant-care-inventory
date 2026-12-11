@@ -99,7 +99,12 @@ hosted database (**Turso**) and private photo storage (**Vercel Blob**), both ad
 6. Open your `https://….vercel.app` link, enter the password, and add it to your phone's home screen.
 
 The tables are created automatically on first use, and updates only ever *add* columns – they never
-remove plants. If the app suddenly looks empty after a deploy, it has been connected to a different
+remove plants. **Important – one database for every deployment.** Vercel's Turso connection can create a separate
+copy of the database for each deployment (its address starts with `dpl-`). The app then starts empty
+after every update. In Vercel → Storage → your Turso database, make sure Production deployments do
+**not** get their own database branch. Settings → *Your data & backups* shows a warning if they do.
+
+If the app suddenly looks empty after a deploy, it has been connected to a different
 (new, empty) database: check *Settings → Your data & backups → Saved in*, and in Vercel → Project →
 Settings → Environment Variables check that `TURSO_DATABASE_URL` still points at your original
 database (Vercel → Storage lists them). Point it back and redeploy, and your plants reappear.
