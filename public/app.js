@@ -731,7 +731,7 @@ async function renderSettings() {
     <section class="card"><h2>Care advice sources</h2>
       <ul>${sources.map((s) => `<li>${esc(s.name)} – ${s.enabled ? '<span class="chip">On</span>' : '<span class="chip grey">Off – add PERENUAL_API_KEY to .env</span>'} <span class="small muted">${esc(s.kinds.join(', '))}</span></li>`).join('')}</ul></section>
     <section class="card" id="data-card"><h2>💾 Your data &amp; backups</h2>
-      ${info?.perDeploymentCopy ? '<p class="warn"><strong>⚠️ This version of the app is saving to its own temporary copy of the database.</strong> Plants you add now will seem to disappear after the next update. In Vercel → Storage → your Turso database, turn off creating a database branch for each Production deployment, then redeploy.</p>' : ''}
+      ${info?.perDeploymentCopy ? '<p class="warn"><strong>⚠️ This version of the app is saving to its own temporary copy of the database.</strong> Plants you add now will seem to disappear after the next update. Set APP_DATABASE_URL and APP_DATABASE_AUTH_TOKEN in Vercel to your main database (see the README), then redeploy.</p>' : ''}
       ${info ? `<p>Saved in: <strong>${esc(info.database)}</strong><br><span class="small muted">${info.plants} plant${info.plants === 1 ? '' : 's'} · ${info.tasks} care task${info.tasks === 1 ? '' : 's'} · ${info.photos} photo${info.photos === 1 ? '' : 's'}</span></p>` : ''}
       <p class="small muted">App updates never delete your plants. If this ever shows a different database or no plants, your plants are still in the old database – the app has been connected to a new one (Vercel → Storage).</p>
       <div class="row">

@@ -130,8 +130,13 @@ async function migrate(client) {
   }
 }
 
-/** Work out which database to use from the environment. */
+/**
+ * Work out which database to use from the environment.
+ * APP_DATABASE_URL / APP_DATABASE_AUTH_TOKEN come first: Vercel's Turso connection can replace
+ * TURSO_DATABASE_URL with a fresh copy for every deployment, so the app's own pair pins one database.
+ */
 export function dbConfigFromEnv(env = process.env) {
+  if (env.APP_DATABASE_URL) return { url: env.APP_DATABASE_URL, authToken: env.APP_DATABASE_AUTH_TOKEN, hosted: true, pinned: true };
   const url = env.TURSO_DATABASE_URL || env.DATABASE_URL || env.LIBSQL_URL;
   if (url) return { url, authToken: env.TURSO_AUTH_TOKEN || env.DATABASE_AUTH_TOKEN || env.LIBSQL_AUTH_TOKEN, hosted: true };
   const dir = path.resolve(env.DATA_DIR || './data');

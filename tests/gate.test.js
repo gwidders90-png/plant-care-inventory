@@ -1,7 +1,7 @@
 // Feature 002: password gate.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { openDb } from '../src/db.js';
+import { openDb, dbConfigFromEnv } from '../src/db.js';
 import { createApp } from '../src/app.js';
 import { localPhotoStore } from '../src/photo-store.js';
 import os from 'node:os';
@@ -97,4 +97,12 @@ test('Blob settings are found under default or custom-prefixed names', async () 
   assert.deepEqual(blobSettings({ PHOTOS_STORE_ID: 'store_p' }), { storeId: 'store_p' });
   assert.deepEqual(blobSettings({ PHOTOS_READ_WRITE_TOKEN: 'vercel_blob_rw_y', PHOTOS_STORE_ID: 'store_p' }), { token: 'vercel_blob_rw_y' });
   assert.equal(blobSettings({ SHOP_STORE_ID: 'not-a-blob-store' }), null);
+});
+
+test('database choice: APP_DATABASE_* pins one database ahead of the per-deployment TURSO_* values', () => {
+  const env = { TURSO_DATABASE_URL: 'libsql://dpl-abc-org.turso.io', TURSO_AUTH_TOKEN: 'branch-token' };
+  assert.equal(dbConfigFromEnv(env).url, 'libsql://dpl-abc-org.turso.io');
+  const pinned = dbConfigFromEnv({ ...env, APP_DATABASE_URL: 'libsql://main-org.turso.io', APP_DATABASE_AUTH_TOKEN: 'main-token' });
+  assert.deepEqual(pinned, { url: 'libsql://main-org.turso.io', authToken: 'main-token', hosted: true, pinned: true });
+  assert.equal(dbConfigFromEnv({ DATA_DIR: '/tmp/x' }).hosted, false);
 });

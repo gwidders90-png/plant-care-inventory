@@ -65,6 +65,7 @@ Settings go in a `.env` file (copy `.env.example`):
 | `APP_PASSWORD` | – | Password for the whole app. Optional locally, **required on Vercel**. Changing it signs every device out. |
 | `PERENUAL_API_KEY` | – | Optional. Turns on the Perenual care-data source. Free key at https://perenual.com/docs/api |
 | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | – | Hosted database (Turso). Added for you by Vercel → Storage. |
+| `APP_DATABASE_URL`, `APP_DATABASE_AUTH_TOKEN` | – | **Recommended on Vercel.** Pins the app to one database (used instead of `TURSO_*`). Use the main database's `libsql://…` address and a token for it from the Turso dashboard. |
 | `BLOB_STORE_ID` or `BLOB_READ_WRITE_TOKEN` | – | Private photo storage (Vercel Blob). Added for you by Vercel → Storage → Connect. |
 | `CRON_SECRET` | – | Recommended on Vercel. Any long random text; stops anyone else running the daily weather check. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | generated | Optional notification keys. If unset, a pair is created once and kept in the database. |
@@ -102,7 +103,9 @@ The tables are created automatically on first use, and updates only ever *add* c
 remove plants. **Important – one database for every deployment.** Vercel's Turso connection can create a separate
 copy of the database for each deployment (its address starts with `dpl-`). The app then starts empty
 after every update. In Vercel → Storage → your Turso database, make sure Production deployments do
-**not** get their own database branch. Settings → *Your data & backups* shows a warning if they do.
+**not** get their own database branch – or, simplest, set `APP_DATABASE_URL` and
+`APP_DATABASE_AUTH_TOKEN` to your main database, which the app then always uses. Settings → *Your data &
+backups* shows a warning if the app is on a per-deployment copy.
 
 If the app suddenly looks empty after a deploy, it has been connected to a different
 (new, empty) database: check *Settings → Your data & backups → Saved in*, and in Vercel → Project →
